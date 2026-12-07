@@ -1,5 +1,5 @@
-0.10.4 (unreleased)
--------------------
+0.10.4
+------
 
 * Escape the values written into the JavaScript that recreates a stored form
   (``recreate_form``). They were pasted between single quotes as-is: a ``"``
