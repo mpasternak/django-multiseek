@@ -1,0 +1,98 @@
+{% load i18n htmx_fragments_tags %}{% comment %}
+Type-specific value-entry widget. The Variant 4 (htmx) goal is to keep
+the browser's HTML form controls doing as much work as possible — no
+custom JS picker. Range/date use split inputs combined server-side.
+{% endcomment %}
+<div class="ms-value-widget" id="value-widget-{{ field_path|dotted_path_id }}">
+  {% if field_inner_type == "range" %}
+    <input type="number" name="value_min" value="{{ range_min }}"
+           hx-post="{% url 'htmx_fragments:set_field_value' field_path %}"
+           hx-include="closest .ms-value-widget"
+           hx-trigger="change"
+           hx-swap="none"
+           class="ms-value-range-min" placeholder="{% trans 'min' %}" />
+    <input type="number" name="value_max" value="{{ range_max }}"
+           hx-post="{% url 'htmx_fragments:set_field_value' field_path %}"
+           hx-include="closest .ms-value-widget"
+           hx-trigger="change"
+           hx-swap="none"
+           class="ms-value-range-max" placeholder="{% trans 'max' %}" />
+
+  {% elif field_inner_type == "date" %}
+    <input type="date" name="value_date" value="{{ date_iso }}"
+           hx-post="{% url 'htmx_fragments:set_field_value' field_path %}"
+           hx-include="closest .ms-value-widget"
+           hx-trigger="change"
+           hx-swap="none"
+           class="ms-value-date" />
+    <input type="date" name="value_date_max" value="{{ date_iso_max }}"
+           hx-post="{% url 'htmx_fragments:set_field_value' field_path %}"
+           hx-include="closest .ms-value-widget"
+           hx-trigger="change"
+           hx-swap="none"
+           class="ms-value-date-max"
+           title="{% trans 'optional end date (for in-range operators)' %}" />
+
+  {% elif field_inner_type == "value-list" %}
+    <select name="value"
+            hx-post="{% url 'htmx_fragments:set_field_value' field_path %}"
+            hx-trigger="change"
+            hx-swap="none"
+            class="ms-value-select">
+      <option value="">{% trans "(choose)" %}</option>
+      {% for v in value_list %}
+        <option value="{{ v }}"{% if v == field.value %} selected{% endif %}>{{ v }}</option>
+      {% endfor %}
+    </select>
+
+  {% elif field_inner_type == "integer" %}
+    <input type="number" name="value" value="{{ field.value|default_if_none:'' }}"
+           hx-post="{% url 'htmx_fragments:set_field_value' field_path %}"
+           hx-trigger="change"
+           hx-swap="none"
+           class="ms-value-integer" placeholder="{% trans 'integer' %}" />
+
+  {% elif field_inner_type == "decimal" %}
+    <input type="number" step="any" name="value" value="{{ field.value|default_if_none:'' }}"
+           hx-post="{% url 'htmx_fragments:set_field_value' field_path %}"
+           hx-trigger="change"
+           hx-swap="none"
+           class="ms-value-decimal" placeholder="{% trans 'decimal' %}" />
+
+  {% elif field_inner_type == "string" %}
+    <input type="text" name="value" value="{{ field.value|default_if_none:'' }}"
+           hx-post="{% url 'htmx_fragments:set_field_value' field_path %}"
+           hx-trigger="change, keyup changed delay:300ms"
+           hx-swap="none"
+           class="ms-value ms-value-string"
+           placeholder="{% trans 'value' %}" />
+
+  {% elif field_inner_type == "autocomplete" %}
+    {% comment %}Real htmx-driven autocomplete: typing triggers a GET to /htmx/autocomplete/<path>/ which returns an HTML dropdown of matches; clicking a suggestion POSTs to /htmx/autocomplete-pick/<path>/ which records the pk in the session and returns the re-rendered widget (input filled with the picked label, dropdown cleared, hidden pk input set). No JS in this project.{% endcomment %}
+    <div class="ms-autocomplete">
+      <input type="text"
+             name="q"
+             value="{{ autocomplete_label|default:field.value|default_if_none:'' }}"
+             hx-get="{% url 'htmx_fragments:autocomplete' field_path %}"
+             hx-trigger="input changed delay:300ms, focus"
+             hx-target="#suggestions-{{ field_path|dotted_path_id }}"
+             hx-swap="outerHTML"
+             class="ms-value-autocomplete"
+             placeholder="{% trans 'type to search…' %}"
+             autocomplete="off" />
+    {% comment %}Hidden pk input — this is what server-side multiseek actually filters on; the visible <input name="search"> is the search box for the dropdown.{% endcomment %}
+    <input type="hidden"
+           name="value"
+           value="{{ field.value|default_if_none:'' }}" />
+    <div class="ms-suggestions" id="suggestions-{{ field_path|dotted_path_id }}"></div>
+    </div>
+
+  {% else %}
+    <input type="text" name="value" value="{{ field.value|default_if_none:'' }}"
+           hx-post="{% url 'htmx_fragments:set_field_value' field_path %}"
+           hx-trigger="change"
+           hx-swap="none"
+           class="ms-value-generic"
+           placeholder="{% trans 'value' %}" />
+  {% endif %}
+</div>

@@ -6,7 +6,7 @@ clean-build: ## remove build artifacts
 	rm -fr dist/
 	rm -rf test_project/static test_project/bower_components .cache .pytest_cache
 	rm -fr .eggs/
-	rm -rf test_project/splintershots test_project/node_modules test_project/components > /dev/null || true
+	rm -rf test_project/node_modules test_project/components > /dev/null || true
 	find . -name '*.egg-info' -exec rm -fr {} +
 	find . -name '*.egg' -exec rm -f {} +
 
@@ -17,7 +17,6 @@ clean-pyc: ## remove Python file artifacts
 	find . -name '__pycache__' -exec rm -fr {} +
 
 clean-test: ## remove test and coverage artifacts
-	rm -fr .tox/
 	rm -f .coverage
 	rm -fr htmlcov/
 
@@ -30,7 +29,7 @@ assets:
 	cd test_project && python manage.py collectstatic --noinput
 
 tests: assets
-	tox -p 2
+	pytest
 
 
 # target: setup-lo0
@@ -43,7 +42,7 @@ install-yarn-packages:
 	cd test_project && yarn
 
 travis-tests: install-yarn-packages
-	pip install tox && tox -e py36
+	pytest
 
 update-messages:
 	cd multiseek && django-admin.py makemessages -d django -d djangojs -a

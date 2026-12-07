@@ -1,15 +1,11 @@
-# -*- encoding: utf-8 -*-
-
-
 import json
-from builtins import str as text
 
 from django import http, shortcuts
 from django.db import transaction
-from django.http import HttpResponseForbidden, HttpResponseNotFound
+from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpResponseNotFound
 from django.http.response import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
-from django.utils.translation import gettext_lazy
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.cache import never_cache
 from django.views.generic import ListView, TemplateView
@@ -70,16 +66,14 @@ class MultiseekFormPage(MultiseekPageMixin, TemplateView):
 
         fields = registry.get_fields(self.request)
 
-        js_fields = json.dumps([text(x.label) for x in fields])
-        js_ops = json.dumps(
-            dict([(text(f.label), [text(x) for x in f.ops]) for f in fields])
-        )
-        js_types = json.dumps(dict([(text(f.label), f.type) for f in fields]))
+        js_fields = json.dumps([str(x.label) for x in fields])
+        js_ops = json.dumps(dict([(str(f.label), [str(x) for x in f.ops]) for f in fields]))
+        js_types = json.dumps(dict([(str(f.label), f.type) for f in fields]))
 
         js_autocompletes = json.dumps(
             dict(
                 [
-                    (text(field.label), reverse_or_just_url(field.get_url()))
+                    (str(field.label), reverse_or_just_url(field.get_url()))
                     for field in registry.field_by_type(AUTOCOMPLETE, self.request)
                 ]
             )
@@ -93,7 +87,7 @@ class MultiseekFormPage(MultiseekPageMixin, TemplateView):
         js_value_lists = json.dumps(
             dict(
                 [
-                    (text(field.label), [text(x) for x in get_values(field.values)])
+                    (str(field.label), [str(x) for x in get_values(field.values)])
                     for field in registry.field_by_type(VALUE_LIST, self.request)
                 ]
             )
@@ -107,8 +101,7 @@ class MultiseekFormPage(MultiseekPageMixin, TemplateView):
         js_init = registry.recreate_form(form_data)
 
         js_removed = ",".join(
-            '"%(x)s"' % dict(x=x)
-            for x in self.request.session.get(MULTISEEK_SESSION_KEY_REMOVED, [])
+            '"%(x)s"' % dict(x=x) for x in self.request.session.get(MULTISEEK_SESSION_KEY_REMOVED, [])
         )
         return dict(
             js_fields=js_fields,
@@ -153,14 +146,12 @@ def load_form(request, search_form_pk):
     return shortcuts.redirect("..")
 
 
-class JSONResponseMixin(object):
+class JSONResponseMixin:
     def render_to_response(self, context):
         return self.get_json_response(self.convert_context_to_json(context))
 
     def get_json_response(self, content, **httpresponse_kwargs):
-        return http.HttpResponse(
-            content, content_type="application/json", **httpresponse_kwargs
-        )
+        return http.HttpResponse(content, content_type="application/json", **httpresponse_kwargs)
 
     def convert_context_to_json(self, context):
         return json.dumps(context)
@@ -170,7 +161,7 @@ class MultiseekSaveForm(MultiseekPageMixin, JSONResponseMixin, TemplateView):
     def get(self, request, *args, **kw):
         if not user_allowed_to_save_forms(request.user):
             return HttpResponseForbidden()
-        return super(MultiseekSaveForm, self).get(request, *args, **kw)
+        return super().get(request, *args, **kw)
 
     post = get
 
@@ -182,20 +173,20 @@ class MultiseekSaveForm(MultiseekPageMixin, JSONResponseMixin, TemplateView):
         overwrite = self.request.POST.get("overwrite") == "true"
 
         if not _json:
-            return dict(result=text(ERR_NO_FORM_DATA))
+            return dict(result=str(ERR_NO_FORM_DATA))
 
         try:
             json.loads(_json)
         except ValueError:
-            return dict(result=text(ERR_PARSING_DATA))
+            return dict(result=str(ERR_PARSING_DATA))
 
         try:
             get_registry(self.registry).recreate_form(json.loads(_json))
         except (TypeError, UnknownField, ParseError, UnknownOperation):
-            return dict(result=text(ERR_LOADING_DATA))
+            return dict(result=str(ERR_LOADING_DATA))
 
         if not name:
-            return dict(result=text(ERR_FORM_NAME))
+            return dict(result=str(ERR_FORM_NAME))
 
         if SearchForm.objects.filter(name=name).count():
             if not overwrite:
@@ -208,9 +199,7 @@ class MultiseekSaveForm(MultiseekPageMixin, JSONResponseMixin, TemplateView):
             obj.save()
 
         else:
-            obj = SearchForm.objects.create(
-                name=name, public=public, data=_json, owner=self.request.user
-            )
+            obj = SearchForm.objects.create(name=name, public=public, data=_json, owner=self.request.user)
 
         return dict(result=SAVED, pk=obj.pk)
 
@@ -225,7 +214,7 @@ class MultiseekResults(MultiseekPageMixin, ListView):
             session = request.session
             session[MULTISEEK_SESSION_KEY] = j
             session.save()
-        return super(MultiseekResults, self).get(request, *args, **kwargs)
+        return super().get(request, *args, **kwargs)
 
     def get_multiseek_data(self):
         if not self._json_cache:
@@ -235,9 +224,7 @@ class MultiseekResults(MultiseekPageMixin, ListView):
             if self._json_cache is None:
                 self._json_cache = {}
             if self._json_cache.get("ordering") is None:
-                self._json_cache["ordering"] = get_registry(
-                    self.registry
-                ).default_ordering
+                self._json_cache["ordering"] = get_registry(self.registry).default_ordering
         return self._json_cache
 
     def get_removed_records(self):
@@ -250,17 +237,16 @@ class MultiseekResults(MultiseekPageMixin, ListView):
         data = self.get_multiseek_data()
         registry = get_registry(self.registry)
 
-        gettext_lazy("andnot")  # Leave this line.
+        _("andnot")  # Leave this line — keeps "andnot" in the translation catalog.
 
         def _recur(d):
             cur = 0
             ret = ""
 
             while cur < len(d):
-
                 if isinstance(d[cur], list):
                     if d[cur][0] is not None:
-                        ret += " <b>" + text(gettext_lazy(d[cur][0])).upper() + "</b> "
+                        ret += format_html(" <b>{}</b> ", str(_(d[cur][0])).upper())
                     ret += "(" + _recur(d[cur][1:]) + ")"
                 else:
                     f = registry.get_field_by_name(d[cur]["field"])
@@ -268,14 +254,17 @@ class MultiseekResults(MultiseekPageMixin, ListView):
                     impacts_query = f.impacts_query(d[cur]["value"], d[cur]["operator"])
 
                     if impacts_query:
-
                         if "prev_op" in d[cur] and d[cur]["prev_op"] is not None:
                             tmp = d[cur]["prev_op"]
-                            ret += " <b>" + text(gettext_lazy(tmp)).upper() + "</b> "
+                            ret += format_html(" <b>{}</b> ", str(_(tmp)).upper())
 
                         value = f.value_for_description(d[cur]["value"])
 
-                        ret += "%s %s %s" % (
+                        # `value` is trusted only if value_for_description returns a
+                        # SafeString (StringQueryObject does, via format_html). Plain
+                        # str gets escaped by format_html as a defense-in-depth pass.
+                        ret += format_html(
+                            "{} {} {}",
                             d[cur]["field"].lower(),
                             d[cur]["operator"],
                             value,
@@ -293,28 +282,25 @@ class MultiseekResults(MultiseekPageMixin, ListView):
         return _recur(data["form_data"][1:])
 
     def get_context_data(self, **kwargs):
-        report_type = get_registry(self.registry).get_report_type(
-            self.get_multiseek_data(), self.request
-        )
+        report_type = get_registry(self.registry).get_report_type(self.get_multiseek_data(), self.request)
         description = self.describe_multiseek_data()
         removed_ids = self.get_removed_records()
 
-        res = super(ListView, self).get_context_data(
-            report_type=report_type,
-            description=description,
-            removed_ids=removed_ids,
-            **kwargs
+        res = super().get_context_data(
+            report_type=report_type, description=description, removed_ids=removed_ids, **kwargs
         )
 
-        res["errors"] = get_registry(self.registry).errors
+        res["errors"] = getattr(self, "_multiseek_errors", [])
         return res
 
     def get_queryset(self):
         # TODO: jeżeli w sesji jest obiekt, którego NIE DA się sparse'ować, to
         # wówczas błąd podnoś i to samo w klasie MultiseekFormPage
+        self._multiseek_errors = []
         return get_registry(self.registry).get_query_for_model(
             self.get_multiseek_data(),
             self.request.session.get(MULTISEEK_SESSION_KEY_REMOVED, []),
+            errors=self._multiseek_errors,
         )
 
 
@@ -329,8 +315,8 @@ def manually_add_or_remove(request, pk, add=True):
         if len(data) < 2048:
             data.add(pk)
         else:
-            # Prevent DOS OOM attack
-            return HttpResponseForbidden()
+            # Cap exists to prevent unbounded session growth (DoS).
+            return HttpResponseBadRequest()
 
     else:
         try:

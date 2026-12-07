@@ -688,6 +688,13 @@ $.widget("multiseek.multiseekFrame", $.multiseek.multiseekBase, {
         $(elem).slideDown();
 
         var fld = $("#" + id);
+        if (type && operation && !(type in types)) {
+            /* A stored form can name a field this page does not offer (not
+             public, disabled or renamed since). There is no value widget for
+             it, so drop the condition instead of breaking the whole form. */
+            elem.remove();
+            return;
+        }
         fld.multiseekField();
         if (type && operation)
             fld.multiseekField("setValue", type, operation, value, op);
@@ -787,7 +794,10 @@ function submitEvent(button) {
         method: "post",
         action: "./results/",
         target: "list_frame"
-    }).append($("<input/>").attr('name', 'json').attr({"value": value}));
+    })
+        .append($("<input/>").attr('name', 'json').attr({"value": value}))
+        .append($("<input/>").attr('name', 'csrfmiddlewaretoken')
+            .attr({"value": window.multiseekCSRFToken || ''}));
 
     $("body").append(form);
 
@@ -809,7 +819,8 @@ function updateFormSelector(pk, value) {
 function saveForm(button) {
     var dct = {
         'json': formAsJSON(),
-        'name': prompt(gettext("Form name?"))
+        'name': prompt(gettext("Form name?")),
+        'csrfmiddlewaretoken': window.multiseekCSRFToken || ''
     };
 
     if (dct.name == null)

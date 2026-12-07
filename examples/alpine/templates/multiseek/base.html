@@ -1,0 +1,23 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}django-multiseek (Alpine variant){% endblock %}</title>
+
+    {% comment %}All frontend deps come from static/multiseek/vendor/. Run `python manage.py fetch_assets` once during setup to download them — no CDN at runtime.{% endcomment %}
+    <link rel="stylesheet" href="{% static 'multiseek/vendor/bootstrap/bootstrap.min.css' %}">
+    <link rel="stylesheet" href="{% static 'multiseek/vendor/flatpickr/flatpickr.min.css' %}">
+    {% comment %}Bundled multiseek style.css — translucent grey background on .multiseek-fieldset (visual distinction for nested frames).{% endcomment %}
+    <link rel="stylesheet" href="{% static 'multiseek/css/style.css' %}">
+
+    {% block extrahead %}{% endblock %}
+</head>
+<body>
+{% block content %}{% endblock %}
+
+{# Alpine.js: single script tag, NO jQuery. #}
+<script defer src="{% static 'multiseek/vendor/alpine/alpine.min.js' %}"></script>
+<script src="{% static 'multiseek/vendor/flatpickr/flatpickr.min.js' %}"></script>
+</body>
+</html>

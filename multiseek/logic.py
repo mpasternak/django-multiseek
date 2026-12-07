@@ -1,27 +1,24 @@
-# -*- encoding: utf-8 -*-
-
+from __future__ import annotations
 
 import decimal
 import importlib
 import json
+import logging
+from collections import namedtuple
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from dateutil.parser import parse
 from django.core.exceptions import ImproperlyConfigured
-from django.db.models import Q
+from django.db.models import Model, Q, QuerySet
+from django.http import HttpRequest
 from django.urls import reverse
-from django.utils import html
-
-try:
-    from django.db.models.options import get_verbose_name
-except ImportError:
-    from django.utils.text import camel_case_to_spaces as get_verbose_name
-
-from builtins import str as text
-from collections import namedtuple
-
+from django.utils.html import format_html
+from django.utils.text import camel_case_to_spaces as get_verbose_name
 from django.utils.translation import gettext_lazy as _
+
+logger = logging.getLogger(__name__)
 
 MULTISEEK_REPORT_TYPE = "_ms_report_type"
 MULTISEEK_ORDERING_PREFIX = "order_"
@@ -109,9 +106,7 @@ EQUALITY_OPS_FEMALE = [EQUAL_FEMALE, DIFFERENT_FEMALE]
 EQUALITY_OPS_NONE = [EQUAL_NONE, DIFFERENT_NONE]
 EQUALITY_OPS_BOTH = [EQUAL_BOTH, DIFFERENT_BOTH]
 
-EQUALITY_OPS_ALL = (
-    EQUALITY_OPS_MALE + EQUALITY_OPS_FEMALE + EQUALITY_OPS_NONE + EQUALITY_OPS_BOTH
-)
+EQUALITY_OPS_ALL = EQUALITY_OPS_MALE + EQUALITY_OPS_FEMALE + EQUALITY_OPS_NONE + EQUALITY_OPS_BOTH
 
 DIFFERENT_ALL = DIFFERENT, DIFFERENT_FEMALE, DIFFERENT_NONE, DIFFERENT_BOTH
 
@@ -138,7 +133,7 @@ def eventually_callable(obj):
     return obj
 
 
-class QueryObject(object):
+class QueryObject:
     """This is a Query Object!
 
     This object replaces the parameters that it gets from the web UI, which
@@ -152,7 +147,7 @@ class QueryObject(object):
     ops = None
     public = True
 
-    def __init__(self, field_name=None, label=None, public=None):
+    def __init__(self, field_name: str | None = None, label: str | None = None, public: bool | None = None) -> None:
         if field_name is not None:
             self.field_name = field_name
 
@@ -165,13 +160,13 @@ class QueryObject(object):
         if public is not None:
             self.public = public
 
-    def value_from_web(self, value):
+    def value_from_web(self, value: Any) -> Any:
         """
         Prepare the value from web for use in self.real_query function.
         """
         return value
 
-    def impacts_query(self, value, operator):
+    def impacts_query(self, value: Any, operator: str) -> bool:
         """Returns True or False, depending on the operator and value.
 
         For some fields, combination of operator and value does not
@@ -190,18 +185,18 @@ class QueryObject(object):
         # By default we return True here
         return True
 
-    def value_for_description(self, value):
+    def value_for_description(self, value: Any) -> str:
         """Return value for description - readable for end-user, for placement
         on web page."""
         return self.value_from_web(value)
 
-    def value_to_web(self, value):
+    def value_to_web(self, value: Any) -> Any:
         return value
 
-    def query_for(self, value, operation):
+    def query_for(self, value: Any, operation: str) -> Q | None:
         return self.real_query(self.value_from_web(value), operation)
 
-    def real_query(self, value, operation, validate_operation=True):
+    def real_query(self, value: Any, operation: str, validate_operation: bool = True) -> Q | None:
         """
         Prepare a real query - return a Q object.
 
@@ -213,7 +208,7 @@ class QueryObject(object):
         """
         ret = None
 
-        if operation in [text(x) for x in EQUALITY_OPS_ALL]:
+        if operation in [str(x) for x in EQUALITY_OPS_ALL]:
             ret = Q(**{self.field_name: value})
 
         else:
@@ -225,22 +220,17 @@ class QueryObject(object):
 
         return ret
 
-    def enabled(self, request=None):
+    def enabled(self, request: HttpRequest | None = None) -> bool:
         """This function can be used to conditionally enable some
         QueryObjects, depending on the logged user or site
         configuration.
 
         By default, all QueryObjects are available for non-logged in users.
-
-        :type request: django.http.request.HttpRequest
         """
         if self.public:
             return True
 
-        if (
-            request is not None
-            and eventually_callable(request.user.is_authenticated) is True
-        ):
+        if request is not None and eventually_callable(request.user.is_authenticated) is True:
             return True
 
         return False
@@ -256,10 +246,7 @@ class StringQueryObject(QueryObject):
         value,
         operator,
     ):
-        if (
-            operator in [CONTAINS, NOT_CONTAINS, STARTS_WITH, NOT_STARTS_WITH]
-            and not value
-        ):
+        if operator in [CONTAINS, NOT_CONTAINS, STARTS_WITH, NOT_STARTS_WITH] and not value:
             return False
         return True
 
@@ -270,10 +257,12 @@ class StringQueryObject(QueryObject):
             return value.decode("utf-8")
 
     def value_for_description(self, value):
-        value = super(StringQueryObject, self).value_for_description(value)
+        value = super().value_for_description(value)
         if not value:
             return self.empty_value_description
-        return u'"%s"' % html.escape(value)
+        # Return a SafeString so the description builder can mix it with
+        # other escaped text without double-escaping.
+        return format_html('"{}"', value)
 
     def real_query(self, value, operation):
         ret = QueryObject.real_query(self, value, operation, validate_operation=False)
@@ -281,10 +270,10 @@ class StringQueryObject(QueryObject):
         if ret is not None:
             return ret
 
-        elif operation in [text(x) for x in [CONTAINS, NOT_CONTAINS]]:
+        elif operation in [str(x) for x in [CONTAINS, NOT_CONTAINS]]:
             ret = Q(**{self.field_name + "__icontains": value})
 
-        elif operation in [text(x) for x in [STARTS_WITH, NOT_STARTS_WITH]]:
+        elif operation in [str(x) for x in [STARTS_WITH, NOT_STARTS_WITH]]:
             ret = Q(**{self.field_name + "__startswith": value})
 
         else:
@@ -302,8 +291,14 @@ class AutocompleteQueryObject(QueryObject):
     model = None
     url = None
 
-    def __init__(self, field_name=None, label=None, model=None, url=None):
-        super(AutocompleteQueryObject, self).__init__(field_name, label)
+    def __init__(
+        self,
+        field_name: str | None = None,
+        label: str | None = None,
+        model: type[Model] | None = None,
+        url: str | None = None,
+    ) -> None:
+        super().__init__(field_name, label)
 
         if model is not None:
             self.model = model
@@ -313,15 +308,13 @@ class AutocompleteQueryObject(QueryObject):
 
     def get_url(self):
         if self.url is None:
-            raise ImproperlyConfigured(
-                "Please specify the autocomplete URL for %r" % self
-            )
+            raise ImproperlyConfigured("Please specify the autocomplete URL for %r" % self)
 
         return reverse(self.url)
 
     @classmethod
     def get_label(cls, model):
-        return text(model)
+        return str(model)
 
     def value_from_web(self, value):
         # The value should be an integer:
@@ -378,13 +371,9 @@ class DateQueryObject(QueryObject):
                 }
             )
         elif operation in EQUALITY_OPS_ALL:
-            return Q(
-                **{self.field_name + "__range": (value, value + timedelta(days=1))}
-            )
+            return Q(**{self.field_name + "__range": (value, value + timedelta(days=1))})
         elif operation in DIFFERENT_ALL:
-            return ~Q(
-                **{self.field_name + "__range": (value, value + timedelta(days=1))}
-            )
+            return ~Q(**{self.field_name + "__range": (value, value + timedelta(days=1))})
         elif operation in GREATER_OPS_ALL:
             return Q(**{self.field_name + "__gte": value + timedelta(days=1)})
         elif operation in LESSER_OPS_ALL:
@@ -457,17 +446,17 @@ class AbstractNumberQueryObject(QueryObject):
         return True
 
     def real_query(self, value, operation):
-        if operation in [text(x) for x in EQUAL_ALL]:
+        if operation in [str(x) for x in EQUAL_ALL]:
             return Q(**{self.field_name: value})
-        elif operation in [text(x) for x in DIFFERENT_ALL]:
+        elif operation in [str(x) for x in DIFFERENT_ALL]:
             return ~Q(**{self.field_name: value})
-        elif operation in [text(x) for x in GREATER_OPS_ALL]:
+        elif operation in [str(x) for x in GREATER_OPS_ALL]:
             return Q(**{self.field_name + "__gt": value})
-        elif operation in [text(x) for x in LESSER_OPS_ALL]:
+        elif operation in [str(x) for x in LESSER_OPS_ALL]:
             return Q(**{self.field_name + "__lt": value})
-        elif operation in [text(x) for x in GREATER_OR_EQUAL_OPS_ALL]:
+        elif operation in [str(x) for x in GREATER_OR_EQUAL_OPS_ALL]:
             return Q(**{self.field_name + "__gte": value})
-        elif operation in [text(x) for x in LESSER_OR_EQUAL_OPS_ALL]:
+        elif operation in [str(x) for x in LESSER_OR_EQUAL_OPS_ALL]:
             return Q(**{self.field_name + "__lte": value})
         else:
             raise UnknownOperation(operation)
@@ -498,8 +487,13 @@ class ValueListQueryObject(QueryObject):
     ops = [EQUAL, DIFFERENT]
     values = None
 
-    def __init__(self, field_name=None, label=None, values=None):
-        super(ValueListQueryObject, self).__init__(field_name, label)
+    def __init__(
+        self,
+        field_name: str | None = None,
+        label: str | None = None,
+        values: list[str] | Any = None,
+    ) -> None:
+        super().__init__(field_name, label)
         if values is not None:
             self.values = values
 
@@ -532,25 +526,50 @@ Ordering = namedtuple("Ordering", ["field", "label"])
 
 
 class ReportType:
-    def __init__(self, id, label, public=True):
+    def __init__(self, id: str, label: str, public: bool = True) -> None:
         self.id = id
         self.label = label
         self.public = public
 
-    def enabled(self, request=None):
-        """
-        :type request: django.http.request.HttpRequest
-        """
+    def enabled(self, request: HttpRequest | None = None) -> bool:
         if self.public:
             return True
 
-        if (
-            request is not None
-            and eventually_callable(request.user.is_authenticated) is True
-        ):
+        if request is not None and eventually_callable(request.user.is_authenticated) is True:
             return True
 
         return False
+
+
+#: Characters that must not appear verbatim in a JS literal embedded in an
+#: inline ``<script>`` block (the set Django's ``json_script`` escapes;
+#: ``json.dumps`` already escapes quotes, backslashes and U+2028/U+2029).
+_JS_LITERAL_ESCAPES = {
+    ord("<"): "\\u003C",
+    ord(">"): "\\u003E",
+    ord("&"): "\\u0026",
+}
+
+
+def _as_int(value: Any) -> int:
+    """Index of an option from the stored form; anything else is a broken
+    (or forged) form."""
+    try:
+        return int(value)
+    except (TypeError, ValueError) as e:
+        raise ParseError(f"not an index: {value!r}") from e
+
+
+def js_string(value: Any) -> str:
+    """Return ``str(value)`` as a JavaScript string literal, safe to embed
+    in an inline ``<script>``.
+
+    Values used to be pasted between single quotes without any escaping, so
+    a label containing ``"`` (e.g. an autocomplete value, which is itself
+    JSON) broke ``JSON.parse`` in the browser and a ``'`` broke the whole
+    script -- or let the stored text run as code.
+    """
+    return json.dumps(str(value)).translate(_JS_LITERAL_ESCAPES)
 
 
 class _FrameInfo:
@@ -586,12 +605,11 @@ class MultiseekRegistry:
     report_types = None
     default_ordering = None
 
-    def __init__(self):
-        self.fields = []
-        self.field_by_name = {}
-        self.default_ordering = {}
-        self.report_types = []
-        self.errors = []
+    def __init__(self) -> None:
+        self.fields: list[QueryObject] = []
+        self.field_by_name: dict[str, QueryObject] = {}
+        self.default_ordering: dict[str, str] = {}
+        self.report_types: list[ReportType] = []
 
     def set_default_ordering(self, *args):
         self.default_ordering = {}
@@ -614,26 +632,19 @@ class MultiseekRegistry:
 
     def get_field_by_name(self, name):
         for field in self.fields:
-            if text(field.label) == name:
+            if str(field.label) == name:
                 return field
 
-    def add_field(self, field):
-        """Add a field to multiseek registry.
-
-        "ptype field: multiseek.logic.QueryObject
-        """
+    def add_field(self, field: QueryObject) -> None:
+        """Add a field to multiseek registry."""
         if field.field_name:
             for pfx in [MULTISEEK_ORDERING_PREFIX, MULTISEEK_REPORT_TYPE]:
-                assert not field.field_name.startswith(pfx), (
-                    "Field names cannot start with '" + pfx + "'"
-                )
+                assert not field.field_name.startswith(pfx), "Field names cannot start with '" + pfx + "'"
         self.fields.append(field)
         self.field_by_name = dict([(f.label, f) for f in self.fields])
 
         # Check if every label is unique
-        assert len(self.field_by_name.keys()) == len(
-            self.fields
-        ), "All fields must have unique names"
+        assert len(self.field_by_name.keys()) == len(self.fields), "All fields must have unique names"
 
     def field_by_type(self, type, request=None):
         """Return a list of fields by type."""
@@ -661,10 +672,10 @@ class MultiseekRegistry:
         if f is None:
             raise UnknownField("Field type %r not found!" % field)
 
-        if field["operator"] not in [text(x) for x in f.ops]:
+        if field["operator"] not in [str(x) for x in f.ops]:
             raise UnknownOperation(
-                "Operation %r not valid for field %r"
-                % (field["operator"], field["field"])
+                "Operation %r not valid for field %r. Valid operators: %s"
+                % (field["operator"], field["field"], [str(x) for x in f.ops])
             )
 
         if field.get("prev_op", None) not in [AND, OR, ANDNOT, None]:
@@ -673,26 +684,40 @@ class MultiseekRegistry:
         if f.impacts_query(field["value"], field["operator"]):
             return f.query_for(field["value"], field["operator"])
 
-    def get_query_recursive(self, data):
-        """Recursivley get query, basing on a list of elements."""
+    def get_query_recursive(self, data, errors):
+        """Recursively build a query from a parsed list of elements.
+
+        `errors` is mutated in place with ``(exception, element)`` tuples for
+        any fields that fail to parse. It is passed in explicitly so this
+        method is safe to call from concurrent requests against the same
+        module-cached registry instance.
+        """
 
         ret = None
 
         for elem in data[1:]:
             if isinstance(elem, list):
-                qobj = self.get_query_recursive(elem)
+                qobj = self.get_query_recursive(elem, errors)
                 prev_op = elem[0]
             else:
                 try:
                     qobj = self.parse_field(elem)
                 except (ParseError, UnknownOperation, QueryMakesNoSense) as e:
-                    self.errors.append((e, elem))
+                    # Log the full context so the server log shows what blew
+                    # up, beyond the bare exception that goes back to the UI.
+                    logger.warning("multiseek: failed to parse field elem=%r: %s", elem, e, exc_info=True)
+                    errors.append((e, elem))
                     continue
 
                 prev_op = elem.get("prev_op", None)
 
             if qobj is None:
-                self.errors.append((UnknownOperation(), elem))
+                # parse_field returned None because impacts_query() returned
+                # False (the operator+value combination doesn't constrain the
+                # query — e.g. CONTAINS with empty value), or every child of a
+                # nested frame was itself a no-op. This is a silent skip, not
+                # an error: it would be misleading to flag the default empty
+                # field as a parse failure.
                 continue
 
             if ret is None:
@@ -710,10 +735,16 @@ class MultiseekRegistry:
 
         return ret
 
-    def get_query(self, data):
-        """Return a query for a given JSON."""
-        self.errors = []
-        return self.get_query_recursive(data)
+    def get_query(self, data: list, errors: list | None = None) -> Q | None:
+        """Return a Django ``Q`` object for the given parsed form data.
+
+        Pass ``errors`` as a list to collect ``(exception, element)`` tuples
+        for fields that fail to parse. When omitted, parse errors are
+        silently discarded.
+        """
+        if errors is None:
+            errors = []
+        return self.get_query_recursive(data, errors)
 
     def get_report_types(self, request=None):
         return [x for x in self.report_types if x.enabled(request)]
@@ -738,25 +769,10 @@ class MultiseekRegistry:
         except IndexError:
             return default_retval
 
-    def get_query_for_model(self, data, removed_manually=None):
-        if data is None:
-            return self.model.objects.all()
+    def get_default_queryset_for_model(self):
+        return self.model.objects.all()
 
-        # Fix for pre-0.8 versions
-        if not isinstance(data, dict):
-            data = {"form_data": data}
-
-        query = None
-        if "form_data" in data:
-            query = self.get_query(data["form_data"])
-
-        retval = self.model.objects.all()
-        if query is not None:
-            retval = self.model.objects.filter(query)
-
-        if removed_manually:
-            retval = retval.exclude(pk__in=removed_manually)
-
+    def apply_ordering_to_queryset(self, qs, data):
         sb = []
 
         ordering = data.get("ordering")
@@ -783,9 +799,35 @@ class MultiseekRegistry:
                     sb.append(srt)
 
             if sb:
-                retval = retval.order_by(*sb)
+                qs = qs.order_by(*sb)
 
-        return retval
+        return qs
+
+    def get_query_for_model(
+        self,
+        data: dict | list | None,
+        removed_manually: list[int] | None = None,
+        errors: list | None = None,
+    ) -> QuerySet:
+        if data is None:
+            return self.get_default_queryset_for_model()
+
+        # Fix for pre-0.8 versions
+        if not isinstance(data, dict):
+            data = {"form_data": data}
+
+        query = None
+        if "form_data" in data:
+            query = self.get_query(data["form_data"], errors=errors)
+
+        retval = self.get_default_queryset_for_model()
+        if query is not None:
+            retval = retval.filter(query)
+
+        if removed_manually:
+            retval = retval.exclude(pk__in=removed_manually)
+
+        return self.apply_ordering_to_queryset(retval, data)
 
     def recreate_form_recursive(self, element, info):
         result = []
@@ -795,10 +837,7 @@ class MultiseekRegistry:
 
         for elem in element[1:]:
             if isinstance(elem, list):
-                result.append(
-                    "$('#frame-%s').multiseekFrame('addFrame', '%s')"
-                    % (current_frame, elem[0])
-                )
+                result.append("$('#frame-%s').multiseekFrame('addFrame', %s)" % (current_frame, js_string(elem[0])))
                 result.extend(self.recreate_form_recursive(elem, info))
 
             else:
@@ -809,14 +848,19 @@ class MultiseekRegistry:
                 if prev_op is None or prev_op == "None":
                     prev_op = "null"
                 else:
-                    prev_op = "'" + prev_op + "'"
-                s = "$('#frame-%i').multiseekFrame('addField', '%s', '%s', '%s', %s)"
-                value = self.get_field_by_name(elem["field"]).value_to_web(
-                    elem["value"]
-                )
+                    prev_op = js_string(prev_op)
+                s = "$('#frame-%i').multiseekFrame('addField', %s, %s, %s, %s)"
+                value = self.get_field_by_name(elem["field"]).value_to_web(elem["value"])
 
                 result.append(
-                    s % (current_frame, elem["field"], elem["operator"], value, prev_op)
+                    s
+                    % (
+                        current_frame,
+                        js_string(elem["field"]),
+                        js_string(elem["operator"]),
+                        js_string(value),
+                        prev_op,
+                    )
                 )
                 info.field += 1
 
@@ -850,9 +894,7 @@ class MultiseekRegistry:
                 key = "%s%s" % (MULTISEEK_ORDERING_PREFIX, no)
                 if key in ordering:
                     result.append(
-                        "\t\t"
-                        '$("select[name=%s] option").eq(%s).prop("selected", true)'
-                        % (key, ordering[key])
+                        '\t\t$("select[name=%s] option").eq(%i).prop("selected", true)' % (key, _as_int(ordering[key]))
                     )
                     # foundation.append(
                     #     '\t\t\t'
@@ -861,38 +903,28 @@ class MultiseekRegistry:
                 key = key + "_dir"
                 if key in ordering:
                     if ordering[key] == "1":
-                        result.append(
-                            "\t\t" '$("input[name=%s]").attr("checked", true)' % key
-                        )
-                        foundation.append(
-                            "\t\t\t"
-                            '$("input[name=%s]").next().toggleClass("checked", true)'
-                            % key
-                        )
+                        result.append('\t\t$("input[name=%s]").attr("checked", true)' % key)
+                        foundation.append('\t\t\t$("input[name=%s]").next().toggleClass("checked", true)' % key)
 
         if "report_type" in data:
             if data["report_type"]:
                 result.append(
                     "\t\t"
                     '$("select[name=%s] option").eq(%s).prop("selected", true)'
-                    % (MULTISEEK_REPORT_TYPE, data["report_type"])
+                    % (MULTISEEK_REPORT_TYPE, _as_int(data["report_type"]))
                 )
                 # foundation.append(
                 #     '\t\t\t'
                 #     'Foundation.libs.forms.refresh_custom_select($("select[name=%s]"), true)' % MULTISEEK_REPORT_TYPE
                 # )
 
-        ret = u";\n".join(result) + u";\n"
+        ret = ";\n".join(result) + ";\n"
         if foundation:
-            ret += (
-                u"\t\tif (window.Foundation) {\n"
-                + u";\n".join(foundation)
-                + u"\n\t\t}\n"
-            )
+            ret += "\t\tif (window.Foundation) {\n" + ";\n".join(foundation) + "\n\t\t}\n"
         return ret
 
 
-def create_registry(model, *args, **kw):
+def create_registry(model: type[Model] | None, *args: QueryObject, **kw: Any) -> MultiseekRegistry:
     r = MultiseekRegistry()
     r.model = model
     for field in args:
@@ -913,11 +945,7 @@ def create_registry(model, *args, **kw):
 _cached_registry = {}
 
 
-def get_registry(registry):
-    """
-    :rtype: MultiseekRegistry
-    """
-
+def get_registry(registry: str | MultiseekRegistry | Any) -> MultiseekRegistry:
     if isinstance(registry, str):
         if registry not in _cached_registry:
             m = importlib.import_module(registry).registry

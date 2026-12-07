@@ -1,14 +1,10 @@
-# -*- encoding: utf-8 -*-
-from __future__ import print_function
-
 import json
-import time
-from builtins import str as text
 
 import pytest
 from django.contrib.auth.models import User
 from django.utils.translation import gettext_lazy as _
 from model_bakery import baker
+
 from multiseek import logic
 from multiseek.logic import (
     AND,
@@ -21,33 +17,10 @@ from multiseek.logic import (
 )
 from multiseek.models import SearchForm
 from multiseek.util import make_field
-from multiseek.views import LAST_FIELD_REMOVE_MESSAGE
-from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.support.expected_conditions import alert_is_present
-from selenium.webdriver.support.wait import WebDriverWait
 
 from . import multiseek_registry
 from .models import Author, Language
-from .testutil import select_select2_autocomplete, wait_for_page_load
-
-
-class wait_for_alert(object):
-    method_name = "until"
-
-    def __init__(self, browser):
-        self.browser = browser
-
-    def __enter__(self):
-        pass
-
-    def __exit__(self, *_):
-        wait = WebDriverWait(self.browser, 10)
-        method = getattr(wait, self.method_name)
-        method(alert_is_present())
-
-
-class wait_until_no_alert(wait_for_alert):
-    method_name = "until_not"
+from .testutil import select_select2_autocomplete, SequentialDialogHandler
 
 
 FRAME = "frame-0"
@@ -72,55 +45,46 @@ def test_liveserver_picks_up_database_changes(multiseek_page):
     n = Language.objects.all()[0]
     n.name = "FOOBAR"
     n.save()
-    with wait_for_page_load(multiseek_page.browser):
-        multiseek_page.browser.reload()
-    assert "FOOBAR" in multiseek_page.browser.html
+    multiseek_page.page.reload()
+    multiseek_page.page.wait_for_load_state("networkidle")
+    assert "FOOBAR" in multiseek_page.page.content()
 
 
 @pytest.mark.django_db
 def test_multiseek(multiseek_page):
     field = multiseek_page.get_field(FIELD)
-    # On init, the first field will be selected
     assert field["selected"] == multiseek_page.registry.fields[0].label
 
 
 @pytest.mark.django_db
-def test_liveserver_picks_up_database_changes_direct(
-    initial_data, browser, live_server
-):
-    with wait_for_page_load(browser):
-        browser.visit(live_server.url)
-    assert "english" in browser.html
+def test_liveserver_picks_up_database_changes_direct(initial_data, page, live_server):
+    page.goto(live_server.url)
+    assert "english" in page.content()
 
     n = Language.objects.all()[0]
     n.name = "FOOBAR"
     n.save()
 
-    with wait_for_page_load(browser):
-        browser.reload()
-
-    assert "FOOBAR" in browser.html
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    assert "FOOBAR" in page.content()
 
 
 @pytest.mark.django_db
 def test_change_field(multiseek_page):
     field = multiseek_page.get_field(FIELD)
-    field["type"].find_by_value(text(multiseek_registry.YearQueryObject.label)).click()
+    field["type"].select_option(value=str(multiseek_registry.YearQueryObject.label))
 
     field = multiseek_page.get_field(FIELD)
     assert field["inner_type"] == logic.RANGE
     assert len(field["value"]) == 2
 
-    field["type"].find_by_value(
-        text(multiseek_registry.LanguageQueryObject.label)
-    ).click()
+    field["type"].select_option(value=str(multiseek_registry.LanguageQueryObject.label))
 
     field = multiseek_page.get_field(FIELD)
     assert field["inner_type"] == logic.VALUE_LIST
 
-    field["type"].find_by_value(
-        text(multiseek_registry.AuthorQueryObject.label)
-    ).click()
+    field["type"].select_option(value=str(multiseek_registry.AuthorQueryObject.label))
 
     field = multiseek_page.get_field(FIELD)
     assert field["inner_type"] == logic.AUTOCOMPLETE
@@ -128,8 +92,8 @@ def test_change_field(multiseek_page):
 
 @pytest.mark.django_db
 def test_serialize_form(multiseek_page):
-    with wait_for_page_load(multiseek_page.browser):
-        multiseek_page.browser.reload()
+    multiseek_page.page.reload()
+    multiseek_page.page.wait_for_load_state("networkidle")
 
     frame = multiseek_page.get_frame("frame-0")
     frame["add_field"].click()
@@ -141,66 +105,64 @@ def test_serialize_form(multiseek_page):
 
     for n in range(2, 5):
         field = multiseek_page.get_field("field-%i" % n)
-        field["value_widget"].type("aaapud!")
+        field["value_widget"].fill("aaapud!")
 
     field = multiseek_page.get_field("field-0")
-    field["type"].find_by_value(text(multiseek_registry.YearQueryObject.label)).click()
+    field["type"].select_option(value=str(multiseek_registry.YearQueryObject.label))
 
     field = multiseek_page.get_field("field-0")
-    field["value_widget"][0].type("1999")
-    field["value_widget"][1].type("2000")
+    field["value_widget"][0].fill("1999")
+    field["value_widget"][1].fill("2000")
 
     field = multiseek_page.get_field("field-1")
-    field["prev-op"].find_by_value("or").click()
-    field["type"].find_by_value(
-        text(multiseek_registry.LanguageQueryObject.label)
-    ).click()
+    field["prev-op"].select_option(value="or")
+    field["type"].select_option(value=str(multiseek_registry.LanguageQueryObject.label))
 
     field = multiseek_page.get_field("field-1")
-    field["value_widget"].find_by_value(text(_(u"english"))).click()
+    field["value_widget"].select_option(value=str(_("english")))
 
     expected = [
         None,
         {
-            u"field": u"Year",
-            u"operator": text(RANGE_OPS[0]),
-            u"value": u"[1999,2000]",
-            u"prev_op": None,
+            "field": "Year",
+            "operator": str(RANGE_OPS[0]),
+            "value": "[1999,2000]",
+            "prev_op": None,
         },
         {
-            u"field": u"Language",
-            u"operator": text(EQUAL),
-            u"value": u"english",
-            u"prev_op": OR,
+            "field": "Language",
+            "operator": str(EQUAL),
+            "value": "english",
+            "prev_op": OR,
         },
         {
-            u"field": u"Title",
-            u"operator": text(CONTAINS),
-            u"value": u"aaapud!",
-            u"prev_op": AND,
+            "field": "Title",
+            "operator": str(CONTAINS),
+            "value": "aaapud!",
+            "prev_op": AND,
         },
         {
-            u"field": u"Title",
-            u"operator": text(CONTAINS),
-            u"value": u"aaapud!",
-            u"prev_op": AND,
+            "field": "Title",
+            "operator": str(CONTAINS),
+            "value": "aaapud!",
+            "prev_op": AND,
         },
         [
             AND,
             {
-                u"field": u"Title",
-                u"operator": text(CONTAINS),
-                u"value": u"aaapud!",
-                u"prev_op": None,
+                "field": "Title",
+                "operator": str(CONTAINS),
+                "value": "aaapud!",
+                "prev_op": None,
             },
         ],
         [
             AND,
             {
-                u"field": u"Title",
-                u"operator": text(CONTAINS),
-                u"value": u"",
-                u"prev_op": None,
+                "field": "Title",
+                "operator": str(CONTAINS),
+                "value": "",
+                "prev_op": None,
             },
         ],
     ]
@@ -211,19 +173,19 @@ def test_serialize_form(multiseek_page):
     for n in range(1, 6):
         field = multiseek_page.get_field("field-%i" % n)
         field["close-button"].click()
-    time.sleep(2)
+
+    multiseek_page.page.wait_for_timeout(2000)
 
     expected = [
         None,
         {
-            u"field": u"Year",
-            u"operator": u"in range",
-            u"value": u"[1999,2000]",
-            u"prev_op": None,
+            "field": "Year",
+            "operator": "in range",
+            "value": "[1999,2000]",
+            "prev_op": None,
         },
     ]
     serialized = multiseek_page.serialize()
-
     assert serialized == expected
 
 
@@ -232,11 +194,18 @@ def test_remove_last_field(multiseek_page):
     assert Language.objects.count()
 
     field = multiseek_page.get_field("field-0")
-    field["close-button"].click()
 
-    alert = multiseek_page.browser.get_alert()
-    alert.text == LAST_FIELD_REMOVE_MESSAGE
-    alert.accept()
+    alert_messages = []
+
+    def capture_alert(dialog):
+        alert_messages.append(dialog.message)
+        dialog.accept()
+
+    multiseek_page.page.on("dialog", capture_alert)
+    field["close-button"].click()
+    multiseek_page.page.wait_for_timeout(1000)
+    multiseek_page.page.remove_listener("dialog", capture_alert)
+    assert len(alert_messages) == 1
 
 
 @pytest.mark.django_db
@@ -244,19 +213,16 @@ def test_autocomplete_field(multiseek_page):
     assert Language.objects.count()
 
     field = multiseek_page.get_field(FIELD)
-    field["type"].find_by_value(
-        text(multiseek_registry.AuthorQueryObject.label)
-    ).click()
+    field["type"].select_option(value=str(multiseek_registry.AuthorQueryObject.label))
 
-    element = multiseek_page.browser.find_by_css(".select2-container")
-    select_select2_autocomplete(multiseek_page.browser, element, "Smith")
+    select_select2_autocomplete(multiseek_page.page, ".select2-container", "Smith")
 
     got = multiseek_page.serialize()
     expect = [
         None,
         make_field(
             multiseek_registry.AuthorQueryObject,
-            text(EQUAL),
+            str(EQUAL),
             str(Author.objects.filter(last_name="Smith")[0].pk),
             prev_op=None,
         ),
@@ -272,15 +238,13 @@ def test_autocomplete_field_bug(multiseek_page):
     HTTP error 500, which is not what we need..."""
 
     field = multiseek_page.get_field(FIELD)
-    field["type"].find_by_value(
-        text(multiseek_registry.AuthorQueryObject.label)
-    ).click()
+    field["type"].select_option(value=str(multiseek_registry.AuthorQueryObject.label))
 
-    multiseek_page.browser.find_by_id("sendQueryButton").click()
-    time.sleep(1)
-    with wait_for_page_load(multiseek_page.browser):
-        multiseek_page.browser.reload()
-    assert "Server Error (500)" not in multiseek_page.browser.html
+    multiseek_page.page.locator("#sendQueryButton").click()
+    multiseek_page.page.wait_for_timeout(1000)
+    multiseek_page.page.reload()
+    multiseek_page.page.wait_for_load_state("networkidle")
+    assert "Server Error (500)" not in multiseek_page.page.content()
 
 
 @pytest.mark.django_db
@@ -290,70 +254,54 @@ def test_autocomplete_field_bug_2(multiseek_page):
     time of writing, we get a javascript error."""
 
     field = multiseek_page.get_field(FIELD)
-    field["type"].find_by_value(
-        text(multiseek_registry.AuthorQueryObject.label)
-    ).click()
+    field["type"].select_option(value=str(multiseek_registry.AuthorQueryObject.label))
 
-    multiseek_page.browser.find_by_id("sendQueryButton").click()
-    time.sleep(1)
-    with wait_for_page_load(multiseek_page.browser):
-        multiseek_page.browser.reload()
+    multiseek_page.page.locator("#sendQueryButton").click()
+    multiseek_page.page.wait_for_timeout(1000)
+    multiseek_page.page.reload()
+    multiseek_page.page.wait_for_load_state("networkidle")
 
-    multiseek_page.browser.find_by_id("add_field").click()
-    time.sleep(1)
+    multiseek_page.page.locator("#add_field").click()
+    multiseek_page.page.wait_for_timeout(1000)
 
-    selects = [
-        tag
-        for tag in multiseek_page.browser.find_by_tag("select")
-        if tag["id"] == "type"
-    ]
-    assert len(selects[0].find_by_tag("option")) != 0
-    assert len(selects[1].find_by_tag("option")) != 0
+    selects = multiseek_page.page.locator("select#type")
+    assert selects.nth(0).locator("option").count() != 0
+    assert selects.nth(1).locator("option").count() != 0
 
 
 @pytest.mark.django_db
 def test_set_join(multiseek_page):
-    multiseek_page.browser.find_by_id("add_field").click()
-    multiseek_page.browser.execute_script(
-        "$('#field-1').multiseekField('prevOperation').val('or')"
-    )
+    multiseek_page.page.locator("#add_field").click()
+    multiseek_page.page.evaluate("$('#field-1').multiseekField('prevOperation').val('or')")
 
-    ret = multiseek_page.browser.evaluate_script(
-        "$('#field-1').multiseekField('prevOperation').val()"
-    )
+    ret = multiseek_page.page.evaluate("$('#field-1').multiseekField('prevOperation').val()")
 
     assert ret == "or"
 
     multiseek_page.add_field(
         FRAME,
-        text(multiseek_page.registry.fields[0].label),
-        text(multiseek_page.registry.fields[0].ops[0]),
+        str(multiseek_page.registry.fields[0].label),
+        str(multiseek_page.registry.fields[0].ops[0]),
         "",
     )
 
-    multiseek_page.browser.execute_script(
-        "$('#field-2').multiseekField('prevOperation').val('or')"
-    )
+    multiseek_page.page.evaluate("$('#field-2').multiseekField('prevOperation').val('or')")
 
-    ret = multiseek_page.browser.evaluate_script(
-        "$('#field-2').multiseekField('prevOperation').val()"
-    )
+    ret = multiseek_page.page.evaluate("$('#field-2').multiseekField('prevOperation').val()")
 
     assert ret == "or"
 
 
 @pytest.mark.django_db
 def test_set_frame_join(multiseek_page):
-    multiseek_page.browser.execute_script(
+    multiseek_page.page.evaluate(
         """
     $("#frame-0").multiseekFrame('addFrame');
     $("#frame-0").multiseekFrame('addFrame', 'or');
     """
     )
 
-    ret = multiseek_page.browser.evaluate_script(
-        "$('#frame-2').multiseekFrame('getPrevOperationValue')"
-    )
+    ret = multiseek_page.page.evaluate("$('#frame-2').multiseekFrame('getPrevOperationValue')")
 
     assert ret == "or"
 
@@ -364,13 +312,13 @@ def test_add_field_value_list(multiseek_page):
         FRAME,
         multiseek_registry.LanguageQueryObject.label,
         multiseek_registry.LanguageQueryObject.ops[1],
-        text(_(u"polish")),
+        str(_("polish")),
     )
 
     field = multiseek_page.get_field("field-1")
-    assert field["type"].value == text(multiseek_registry.LanguageQueryObject.label)
-    assert field["op"].value == text(multiseek_registry.LanguageQueryObject.ops[1])
-    assert field["value"] == text(_(u"polish"))
+    assert field["type"].input_value() == str(multiseek_registry.LanguageQueryObject.label)
+    assert field["op"].input_value() == str(multiseek_registry.LanguageQueryObject.ops[1])
+    assert field["value"] == str(_("polish"))
 
 
 @pytest.mark.django_db
@@ -421,62 +369,66 @@ def test_refresh_bug(multiseek_page):
     frame["add_field"].click()
 
     field = multiseek_page.get_field("field-1")
-    field["prev-op"].find_by_value(text(_("or"))).click()
-    assert field["prev-op"].value == text(_("or"))
+    field["prev-op"].select_option(value=str(_("or")))
+    assert field["prev-op"].input_value() == str(_("or"))
 
-    button = multiseek_page.browser.find_by_id("sendQueryButton")
-    button.click()
+    multiseek_page.page.locator("#sendQueryButton").click()
+    multiseek_page.page.wait_for_timeout(500)
 
-    time.sleep(0.5)
-
-    multiseek_page.browser.reload()
+    multiseek_page.page.reload()
+    multiseek_page.page.wait_for_load_state("networkidle")
 
     field = multiseek_page.get_field("field-1")
-    assert field["prev-op"].value == text(_("or"))
+    assert field["prev-op"].input_value() == str(_("or"))
 
 
 @pytest.mark.django_db
 def test_frame_bug(multiseek_page):
-    multiseek_page.browser.find_by_id("add_frame").click()
-    multiseek_page.browser.find_by_id("close-button").click()
-    multiseek_page.browser.find_by_id("sendQueryButton").click()
+    multiseek_page.page.locator("#add_frame").first.click()
+    multiseek_page.page.locator("#close-button").first.click()
+    multiseek_page.page.locator("#sendQueryButton").click()
 
-    with multiseek_page.browser.get_iframe("if") as iframe:
-        assert "Server Error (500)" not in iframe.html
+    frame = multiseek_page.page.frame_locator("#if")
+    body_text = frame.locator("body").text_content()
+    assert "Server Error (500)" not in body_text
+
+    # Wait for the iframe's request to fully complete before teardown
+    # flushes the DB -- main page networkidle doesn't cover iframe requests.
+    # The extra wait_for_timeout guards against a race where the browser
+    # reports networkidle before the server finishes writing to the DB.
+    iframe = multiseek_page.page.frame(name="list_frame")
+    if iframe:
+        iframe.wait_for_load_state("networkidle")
+    multiseek_page.page.wait_for_timeout(500)
 
 
 @pytest.mark.django_db
 def test_date_field(multiseek_page):
     field = multiseek_page.get_field("field-0")
 
-    field["type"].find_by_value(
-        text(multiseek_registry.DateLastUpdatedQueryObject.label)
-    ).click()
-    field["op"].find_by_value(
-        text(multiseek_registry.DateLastUpdatedQueryObject.ops[6])
-    ).click()
+    field["type"].select_option(value=str(multiseek_registry.DateLastUpdatedQueryObject.label))
+    field = multiseek_page.get_field("field-0")
+    field["op"].select_option(value=str(multiseek_registry.DateLastUpdatedQueryObject.ops[6]))
 
     expected = [
         None,
         {
-            u"field": u"Last updated on",
-            u"operator": u"in range",
-            u"value": u'["",""]',
-            u"prev_op": None,
+            "field": "Last updated on",
+            "operator": "in range",
+            "value": '["",""]',
+            "prev_op": None,
         },
     ]
     assert multiseek_page.serialize() == expected
 
-    field["op"].find_by_value(
-        text(multiseek_registry.DateLastUpdatedQueryObject.ops[3])
-    ).click()
+    field["op"].select_option(value=str(multiseek_registry.DateLastUpdatedQueryObject.ops[3]))
     expected = [
         None,
         {
-            u"field": u"Last updated on",
-            u"operator": u"greater or equal to(female gender)",
-            u"value": u'[""]',
-            u"prev_op": None,
+            "field": "Last updated on",
+            "operator": "greater or equal to(female gender)",
+            "value": '[""]',
+            "prev_op": None,
         },
     ]
     assert expected == multiseek_page.serialize()
@@ -487,202 +439,160 @@ def test_removed_records(multiseek_page, live_server, initial_data):
     """Try to remove a record by hand and check if that fact is properly
     recorded."""
 
-    multiseek_page.browser.visit(live_server + "/multiseek/results")
-    assert "A book with" in multiseek_page.browser.html
-    assert "Second book" in multiseek_page.browser.html
-    multiseek_page.browser.execute_script("""$("a:contains('❌')").first().click()""")
-    time.sleep(1)
+    multiseek_page.page.goto(live_server.url + "/multiseek/results")
+    assert "A book with" in multiseek_page.page.content()
+    assert "Second book" in multiseek_page.page.content()
+    multiseek_page.page.evaluate("""$("a:contains('\\u274c')").first().click()""")
+    multiseek_page.page.wait_for_timeout(1000)
 
-    multiseek_page.browser.visit(live_server + "/multiseek/results")
-    assert "A book with" in multiseek_page.browser.html
-    assert "Second book" not in multiseek_page.browser.html
-    assert "1 record(s) has been removed manually" in multiseek_page.browser.html
+    multiseek_page.page.goto(live_server.url + "/multiseek/results")
+    assert "A book with" in multiseek_page.page.content()
+    assert "Second book" not in multiseek_page.page.content()
+    assert "1 record(s) has been removed manually" in multiseek_page.page.content()
 
-    multiseek_page.browser.execute_script("""$("a:contains('❌')").first().click()""")
-    time.sleep(1)
-    multiseek_page.browser.execute_script("""$("a:contains('❌')").first().click()""")
-    time.sleep(1)
-    multiseek_page.browser.visit(live_server + "/multiseek/results")
-    assert "A book with" in multiseek_page.browser.html
-    assert "Second book" not in multiseek_page.browser.html
-    assert "1 record(s) has been removed manually" in multiseek_page.browser.html
+    multiseek_page.page.evaluate("""$("a:contains('\\u274c')").first().click()""")
+    multiseek_page.page.wait_for_timeout(1000)
+    multiseek_page.page.evaluate("""$("a:contains('\\u274c')").first().click()""")
+    multiseek_page.page.wait_for_timeout(1000)
+    multiseek_page.page.goto(live_server.url + "/multiseek/results")
+    assert "A book with" in multiseek_page.page.content()
+    assert "Second book" not in multiseek_page.page.content()
+    assert "1 record(s) has been removed manually" in multiseek_page.page.content()
 
 
 @pytest.mark.django_db
 def test_form_save_anon_initial(multiseek_page):
     # Without SearchForm objects, the formsSelector is invisible
-    elem = multiseek_page.browser.find_by_id("formsSelector")
-    assert not elem.visible
+    assert not multiseek_page.page.locator("#formsSelector").is_visible()
 
 
 @pytest.mark.django_db
 def test_form_save_anon_initial_with_data(multiseek_page):
     baker.make(SearchForm, public=True)
-    multiseek_page.browser.reload()
-    elem = multiseek_page.browser.find_by_id("formsSelector")
-    assert elem.visible
+    multiseek_page.page.reload()
+    multiseek_page.page.wait_for_load_state("networkidle")
+    assert multiseek_page.page.locator("#formsSelector").is_visible()
 
 
 @pytest.mark.django_db
 def test_form_save_anon_form_save_anonymous(multiseek_page):
     # Anonymous users cannot save forms:
-    assert len(multiseek_page.browser.find_by_id("saveFormButton")) == 0
+    assert multiseek_page.page.locator("#saveFormButton").count() == 0
 
 
 @pytest.mark.django_db
 def test_form_save_anon_bug(multiseek_page):
-    multiseek_page.browser.find_by_id("add_frame").click()
-    multiseek_page.browser.find_by_id("add_field").click()
+    from playwright.sync_api import expect
+
+    multiseek_page.page.locator("#add_frame").first.click()
+    multiseek_page.page.locator("#add_field").first.click()
     field1 = multiseek_page.get_field("field-1")
     field1["close-button"].click()
-    time.sleep(1)
-    selects = multiseek_page.browser.find_by_tag("select")
-    prevops = [x for x in selects if x["id"] == "prev-op"]
-    assert len(prevops) == 1
+    # The close triggers a jQuery fadeOut + DOM removal animation.
+    # Use Playwright's retrying assertion to wait until the animation completes.
+    expect(multiseek_page.page.locator("select#prev-op")).to_have_count(1)
 
 
 @pytest.mark.django_db
 def test_public_report_types_secret_report_invisible(multiseek_page):
-    elem = multiseek_page.browser.find_by_name("_ms_report_type").find_by_tag("option")
-    assert len(elem) == 2
+    elem = multiseek_page.page.locator("[name=_ms_report_type]").locator("option")
+    assert elem.count() == 2
 
 
 @pytest.mark.django_db
-def test_logged_in_secret_report_visible(
-    multiseek_admin_page, admin_user, initial_data
-):
-    elem = multiseek_admin_page.browser.find_by_name("_ms_report_type")
-    elem = elem.first.find_by_tag("option")
-    assert len(elem) == 3
+def test_logged_in_secret_report_visible(multiseek_admin_page, admin_user, initial_data):
+    elem = multiseek_admin_page.page.locator("[name=_ms_report_type]").first.locator("option")
+    assert elem.count() == 3
 
 
 @pytest.mark.django_db
 def test_save_form_logged_in(multiseek_admin_page, initial_data):
-    assert multiseek_admin_page.browser.find_by_id("saveFormButton").visible
+    assert multiseek_admin_page.page.locator("#saveFormButton").is_visible()
 
 
 @pytest.mark.django_db
 def test_save_form_server_error(multiseek_admin_page, initial_data):
     NAME = "testowy formularz"
-    multiseek_admin_page.browser.execute_script(
-        "multiseek.SAVE_FORM_URL='/unexistent';"
-    )
-    browser = multiseek_admin_page.browser
+    multiseek_admin_page.page.evaluate("multiseek.SAVE_FORM_URL='/unexistent';")
 
-    # Zapiszmy formularz
-    multiseek_admin_page.save_form_as(NAME)
+    # Save form -- prompt for name, then confirm public, then error alert
+    handler = SequentialDialogHandler(multiseek_admin_page.page)
+    handler.expect_prompt(NAME)  # Enter form name
+    handler.expect_accept()  # Should it be public?
+    handler.expect_accept()  # Error notification
+    multiseek_admin_page.click_save_button()
+    handler.wait_for_count(3)
+    handler.detach()
 
-    # ... pytanie, czy ma być publiczny:
-    WebDriverWait(browser, 10).until(alert_is_present())
-    multiseek_admin_page.browser.get_alert().accept()
-    time.sleep(1)
-
-    # ... po chwili informacja, że BŁĄD!
-    WebDriverWait(browser, 10).until(alert_is_present())
-    multiseek_admin_page.browser.get_alert().accept()
-    WebDriverWait(browser, 10).until_not(alert_is_present())
-
-    # ... i selector się NIE pojawia:
-    assert not multiseek_admin_page.browser.find_by_id("formsSelector").visible
-    # ... i w bazie też PUSTKA:
+    assert not multiseek_admin_page.page.locator("#formsSelector").is_visible()
     assert SearchForm.objects.all().count() == 0
 
 
 @pytest.mark.django_db
 def test_save_form_save(multiseek_admin_page, initial_data):
-    browser = multiseek_admin_page.browser
+    page = multiseek_admin_page.page
 
     assert SearchForm.objects.all().count() == 0
 
-    # multiseek_admin_page.browser.reload()
-    with wait_for_alert(browser):
-        multiseek_admin_page.click_save_button()
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.dismiss_alert()
-    # Anulowanie nie powinno wyświetlić następnego formularza
+    # Click save, then cancel the prompt
+    handler = SequentialDialogHandler(page)
+    handler.expect_dismiss()  # Cancel the prompt
+    multiseek_admin_page.click_save_button()
+    handler.wait_for_count(1)
+    handler.detach()
 
     NAME = "testowy formularz"
 
-    # Zapiszmy formularz
-    multiseek_admin_page.save_form_as(NAME)
-    # ... pytanie, czy ma być publiczny:
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
+    # Save the form
+    # prompt(name) -> confirm(public?) -> alert(saved!)
+    handler = SequentialDialogHandler(page)
+    handler.expect_prompt(NAME)  # Enter form name
+    handler.expect_accept()  # Should it be public? -> Yes
+    handler.expect_accept()  # Form saved notification
+    multiseek_admin_page.click_save_button()
+    handler.wait_for_count(3)
+    handler.detach()
 
-    # ... po chwili informacja, że zapisano
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
-
-    # ... i nazwa pojawia się w selectorze
     assert multiseek_admin_page.count_elements_in_form_selector(NAME) == 1
-    # ... i w bazie:
     assert SearchForm.objects.all().count() == 1
 
-    # Zapiszmy formularz pod TĄ SAMĄ NAZWĄ
-    multiseek_admin_page.save_form_as(NAME)
+    # Save form under the SAME NAME
+    # prompt(name) -> confirm(public?) -> confirm(overwrite?) -> alert(saved!)
+    handler = SequentialDialogHandler(page)
+    handler.expect_prompt(NAME)
+    handler.expect_accept()  # public? -> Yes
+    handler.expect_accept()  # overwrite? -> Yes
+    handler.expect_accept()  # saved notification
+    multiseek_admin_page.click_save_button()
+    handler.wait_for_count(4)
+    handler.detach()
 
-    # ... pytanie, czy ma być publiczny:
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
-
-    # ... po chwili informacja, że jest już taki w bazie i czy nadpisać?
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
-    # ... po chwili informacja, że zapisano:
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
-
-    # ... i nazwa pojawia się w selectorze
     assert multiseek_admin_page.count_elements_in_form_selector(NAME) == 1
-    # ... i w bazie jest nadal jeden
     assert SearchForm.objects.all().count() == 1
 
-    # Zapiszmy formularz pod TĄ SAMĄ NAZWĄ ale już NIE nadpisujemy
-    multiseek_admin_page.save_form_as(NAME)
+    # Save form under the SAME NAME again -- also accept overwrite
+    handler = SequentialDialogHandler(page)
+    handler.expect_prompt(NAME)
+    handler.expect_accept()  # public? -> Yes
+    handler.expect_accept()  # overwrite? -> Yes
+    handler.expect_accept()  # saved notification
+    multiseek_admin_page.click_save_button()
+    handler.wait_for_count(4)
+    handler.detach()
 
-    # ... pytanie, czy ma być publiczny:
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
-
-    # ... po chwili informacja, że jest już taki w bazie i czy nadpisać?
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
-
-    # ... po chwili informacja, że ZAPISANY
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
-
-    # ... i w bazie jest nadal jeden
     assert SearchForm.objects.all().count() == 1
-    # Sprawdźmy, czy jest publiczny
     assert SearchForm.objects.all()[0].public
 
-    # Nadpiszmy formularz jako nie-publiczny
-    multiseek_admin_page.save_form_as(NAME)
+    # Overwrite as NOT public
+    handler = SequentialDialogHandler(page)
+    handler.expect_prompt(NAME)
+    handler.expect_dismiss()  # public? -> No
+    handler.expect_accept()  # overwrite? -> Yes
+    handler.expect_accept()  # saved notification
+    multiseek_admin_page.click_save_button()
+    handler.wait_for_count(4)
+    handler.detach()
 
-    # ... pytanie, czy ma być publiczny:
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.dismiss_alert()
-
-    # ... po chwili informacja, że jest już taki w bazie i czy nadpisać?
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
-
-    # ... po chwili informacja, że zapisano:
-    WebDriverWait(browser, 10).until(alert_is_present())
-    with wait_until_no_alert(browser):
-        multiseek_admin_page.accept_alert()
-    # ... i jest to już NIE-publiczny:
     assert not SearchForm.objects.all()[0].public
 
 
@@ -701,23 +611,24 @@ def test_load_form(multiseek_admin_page, initial_data):
     )
     multiseek_admin_page.load_form_by_name("lol")
 
-    field = multiseek_admin_page.extract_field_data(
-        multiseek_admin_page.browser.find_by_id("field-0")
-    )
+    field = multiseek_admin_page.extract_field_data("field-0")
 
-    assert field["selected"] == text(multiseek_admin_page.registry.fields[2].label)
+    assert field["selected"] == str(multiseek_admin_page.registry.fields[2].label)
     assert field["value"][0] == 2000
     assert field["value"][1] == 2010
 
-    # Przetestuj, czy po ANULOWANIU select wróci do pierwotnej wartości
-    elem = multiseek_admin_page.browser.find_by_id("formsSelector").first
-    elem.find_by_text("lol").click()
-    multiseek_admin_page.dismiss_alert()
+    # Test that after CANCEL the select returns to its initial value
+    handler = SequentialDialogHandler(multiseek_admin_page.page)
+    handler.expect_dismiss()  # Dismiss the "load form?" dialog
 
-    elem = multiseek_admin_page.browser.find_by_id("formsSelector").find_by_tag(
-        "option"
-    )
-    assert elem[0].selected
+    multiseek_admin_page.page.locator("#formsSelector").select_option(label="lol")
+
+    handler.wait_for_count(1)
+    handler.detach()
+
+    options = multiseek_admin_page.page.locator("#formsSelector option")
+    is_selected = options.nth(0).evaluate("el => el.selected")
+    assert is_selected
 
 
 @pytest.mark.django_db
@@ -736,80 +647,81 @@ def test_bug_2(multiseek_admin_page, initial_data):
 
     SearchForm.objects.create(name="bug-2", owner=user, public=True, data=data)
     multiseek_admin_page.load_form_by_name("bug-2")
-    elements = multiseek_admin_page.browser.find_by_css("[name=prev-op]:visible")
-    for elem in elements:
-        if elem.css("visibility") != "hidden":
-            assert elem.value == logic.OR
+    elements = multiseek_admin_page.page.locator("[name=prev-op]")
+    for i in range(elements.count()):
+        elem = elements.nth(i)
+        visibility = elem.evaluate("el => getComputedStyle(el).visibility")
+        if visibility != "hidden":
+            assert elem.input_value() == logic.OR
 
 
 @pytest.mark.django_db
 def test_save_ordering_direction(multiseek_admin_page, initial_data):
-    elem = "input[name=%s1_dir]" % MULTISEEK_ORDERING_PREFIX
-    browser = multiseek_admin_page.browser
+    elem_selector = "input[name=%s1_dir]" % MULTISEEK_ORDERING_PREFIX
+    page = multiseek_admin_page.page
 
-    browser.find_by_css(elem).type(Keys.SPACE)
-    multiseek_admin_page.save_form_as("foobar")
-    # Should the dialog be public?
-    WebDriverWait(browser, 10).until(alert_is_present())
-    multiseek_admin_page.accept_alert()
-    WebDriverWait(browser, 10).until_not(alert_is_present())
+    page.locator(elem_selector).check()
 
-    # Form saved success
-    WebDriverWait(browser, 10).until(alert_is_present())
-    multiseek_admin_page.accept_alert()
-    WebDriverWait(browser, 10).until_not(alert_is_present())
+    # Save form: prompt(name) -> confirm(public?) -> alert(saved!)
+    handler = SequentialDialogHandler(page)
+    handler.expect_prompt("foobar")
+    handler.expect_accept()  # public? -> Yes
+    handler.expect_accept()  # saved notification
+    multiseek_admin_page.click_save_button()
+    handler.wait_for_count(3)
+    handler.detach()
 
     multiseek_admin_page.reset_form()
     multiseek_admin_page.load_form_by_name("foobar")
-    assert len(multiseek_admin_page.browser.find_by_css("%s:checked" % elem)) == 1
+    assert page.locator("%s:checked" % elem_selector).count() == 1
 
 
 @pytest.mark.django_db
 def test_save_ordering_box(multiseek_admin_page, initial_data):
-    elem = "select[name=%s0]" % MULTISEEK_ORDERING_PREFIX
-    browser = multiseek_admin_page.browser
-    select = browser.find_by_css(elem)
-    option = select.find_by_css('option[value="2"]')
-    assert not option.selected
+    elem_selector = "select[name=%s0]" % MULTISEEK_ORDERING_PREFIX
+    page = multiseek_admin_page.page
+    select = page.locator(elem_selector)
+    assert not select.locator('option[value="2"]').evaluate("el => el.selected")
 
-    option.click()
-    multiseek_admin_page.save_form_as("foobar")
-    WebDriverWait(browser, 10).until(alert_is_present())
-    multiseek_admin_page.accept_alert()
-    WebDriverWait(browser, 10).until_not(alert_is_present())
+    select.select_option(value="2")
 
-    WebDriverWait(browser, 10).until(alert_is_present())
-    multiseek_admin_page.accept_alert()
-    WebDriverWait(browser, 10).until_not(alert_is_present())
+    # Save form: prompt(name) -> confirm(public?) -> alert(saved!)
+    handler = SequentialDialogHandler(page)
+    handler.expect_prompt("foobar")
+    handler.expect_accept()
+    handler.expect_accept()
+    multiseek_admin_page.click_save_button()
+    handler.wait_for_count(3)
+    handler.detach()
 
     multiseek_admin_page.reset_form()
     multiseek_admin_page.load_form_by_name("foobar")
 
-    select = multiseek_admin_page.browser.find_by_css(elem)
-    option = select.find_by_css('option[value="2"]')
-    assert option.selected
+    select = page.locator(elem_selector)
+    assert select.locator('option[value="2"]').evaluate("el => el.selected")
 
 
 @pytest.mark.django_db
 def test_save_report_type(multiseek_admin_page, initial_data):
-    elem = "select[name=%s]" % MULTISEEK_REPORT_TYPE
-    select = multiseek_admin_page.browser.find_by_css(elem).first
-    option = select.find_by_css('option[value="1"]')
-    assert not option.selected
+    elem_selector = "select[name=%s]" % MULTISEEK_REPORT_TYPE
+    page = multiseek_admin_page.page
+    select = page.locator(elem_selector).first
+    assert not select.locator('option[value="1"]').evaluate("el => el.selected")
 
-    option.click()
-    multiseek_admin_page.save_form_as("foobar")
-    browser = multiseek_admin_page.browser
-    WebDriverWait(browser, 10).until(alert_is_present())
-    multiseek_admin_page.accept_alert()
-    WebDriverWait(browser, 10).until_not(alert_is_present())
-    WebDriverWait(browser, 10).until(alert_is_present())
-    multiseek_admin_page.accept_alert()
-    WebDriverWait(browser, 10).until_not(alert_is_present())
+    select.select_option(value="1")
+
+    # Save form: prompt(name) -> confirm(public?) -> alert(saved!)
+    handler = SequentialDialogHandler(page)
+    handler.expect_prompt("foobar")
+    handler.expect_accept()
+    handler.expect_accept()
+    multiseek_admin_page.click_save_button()
+    handler.wait_for_count(3)
+    handler.detach()
+
     multiseek_admin_page.reset_form()
-    time.sleep(1)
+    multiseek_admin_page.page.wait_for_timeout(1000)
     multiseek_admin_page.load_form_by_name("foobar")
 
-    select = multiseek_admin_page.browser.find_by_css(elem).first
-    option = select.find_by_css('option[value="1"]')
-    assert option.selected
+    select = page.locator(elem_selector).first
+    assert select.locator('option[value="1"]').evaluate("el => el.selected")

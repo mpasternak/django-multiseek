@@ -1,13 +1,10 @@
-# -*- encoding: utf-8 -*-
-
 import json
-from builtins import str as text
 from unittest import TestCase
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
-from mock import MagicMock
+from unittest.mock import MagicMock
 
 from multiseek.logic import (
     AND,
@@ -54,7 +51,7 @@ test_json = json.dumps(
             None,
             dict(
                 field="foo",
-                operator=text(EQUALITY_OPS_ALL[0]),
+                operator=str(EQUALITY_OPS_ALL[0]),
                 value="foo",
                 prev_op=None,
             ),
@@ -71,7 +68,7 @@ test_impossible_json = json.dumps(
             None,
             dict(
                 field="foo",
-                operator=text(STRING_OPS[0]),  # "CONTAINS"
+                operator=str(STRING_OPS[0]),  # "CONTAINS"
                 value=None,
                 prev_op=None,
             ),
@@ -99,9 +96,7 @@ class TestQueryObject(TestCase):
         self.assertEqual(py3k_test_string("(NOT (AND: (u'foo', u'foobar')))"), str(res))
 
     def test_query_for_raises(self):
-        self.assertRaises(
-            UnknownOperation, self.q.query_for, "foobar", "unknown operation"
-        )
+        self.assertRaises(UnknownOperation, self.q.query_for, "foobar", "unknown operation")
 
 
 class TestStringQueryObject(TestCase):
@@ -182,7 +177,7 @@ class TestRangeQueryObject(TestCase):
         s2 = "(NOT (AND: (u'foo__lte', 2), (u'foo__gte', 1)))"
         maybe_that = str(res) == py3k_test_string(s2)
 
-        self.assert_(maybe_that or maybe_this)
+        self.assertTrue(maybe_that or maybe_this)
 
 
 class TestIntegerQueryObject(TestCase):
@@ -192,7 +187,7 @@ class TestIntegerQueryObject(TestCase):
 
         self.assertRaises(UnknownOperation, r.real_query, 123, "foo")
 
-        res = r.real_query(123, text(LESSER_OR_EQUAL))
+        res = r.real_query(123, str(LESSER_OR_EQUAL))
         self.assertEqual(str(res), py3k_test_string("(AND: (u'foo__lte', 123))"))
 
 
@@ -224,9 +219,7 @@ class TestMultiseekRegistry(TestCase):
         ]
 
     def test_add_field_raises(self):
-        self.assertRaises(
-            AssertionError, self.registry.add_field, StringQueryObject("foo")
-        )
+        self.assertRaises(AssertionError, self.registry.add_field, StringQueryObject("foo"))
 
     def test_field_by_type(self):
         self.assertEqual(len(self.registry.field_by_type(STRING)), 1)
@@ -236,9 +229,7 @@ class TestMultiseekRegistry(TestCase):
     def test_extract(self):
         self.assertEqual(self.registry.extract("field_name"), ["foo", "bar"])
 
-        self.assertEqual(
-            self.registry.extract("field_name", FakeRequest()), ["foo", "bar", "quux"]
-        )
+        self.assertEqual(self.registry.extract("field_name", FakeRequest()), ["foo", "bar", "quux"])
 
     def test_parse_field(self):
         self.assertRaises(ParseError, self.registry.parse_field, {})
@@ -255,9 +246,7 @@ class TestMultiseekRegistry(TestCase):
             dict(field="foo", operator="XXX", value="FO", prev_op=None),
         )
 
-        res = self.registry.parse_field(
-            dict(field="foo", operator=EQUALITY_OPS_ALL[0], value="foo", prev_op=None)
-        )
+        res = self.registry.parse_field(dict(field="foo", operator=EQUALITY_OPS_ALL[0], value="foo", prev_op=None))
 
         self.assertEqual(str(res), py3k_test_string("(AND: (u'foo', u'foo'))"))
 
@@ -270,7 +259,7 @@ class TestMultiseekRegistry(TestCase):
                     None,
                     dict(
                         field="foo",
-                        operator=text(EQUALITY_OPS_ALL[0]),
+                        operator=str(EQUALITY_OPS_ALL[0]),
                         value="foo",
                         prev_op=None,
                     ),
@@ -278,27 +267,88 @@ class TestMultiseekRegistry(TestCase):
             ],
             dict(
                 field="foo",
-                operator=text(EQUALITY_OPS_ALL[0]),
+                operator=str(EQUALITY_OPS_ALL[0]),
                 value="bar",
                 prev_op="BAD OP",
             ),
         ]
 
-        self.registry.get_query(input)
-        self.assertEquals(len(self.registry.errors), 1)
+        errors = []
+        self.registry.get_query(input, errors=errors)
+        self.assertEqual(len(errors), 1)
 
         input[2]["prev_op"] = OR
 
-        res = self.registry.get_query(input)
-        self.assertEqual(
-            str(res), py3k_test_string("(OR: (u'foo', u'foo'), (u'foo', u'bar'))")
-        )
-        self.assertEquals(len(self.registry.errors), 0)
+        errors = []
+        res = self.registry.get_query(input, errors=errors)
+        self.assertEqual(str(res), py3k_test_string("(OR: (u'foo', u'foo'), (u'foo', u'bar'))"))
+        self.assertEqual(len(errors), 0)
 
     def test_get_query_errors(self):
+        """A truly malformed payload (unknown operator) is logged as an error."""
+        payload = json.dumps(
+            {
+                "form_data": [
+                    None,
+                    dict(
+                        field="foo",
+                        operator="NOT A REAL OPERATOR",
+                        value="hello",
+                        prev_op=None,
+                    ),
+                ]
+            }
+        )
+        errors = []
+        self.registry.get_query(json.loads(payload)["form_data"], errors=errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0][0], UnknownOperation)
+
+    def test_get_query_no_op_field_is_not_an_error(self):
+        """impacts_query=False means "this clause has no effect" (e.g. CONTAINS
+        with empty value). Pre-fix this was wrongly logged as UnknownOperation,
+        causing users who clicked Send Query without typing in the default field
+        to see a misleading "Errors occurred" banner."""
+        errors = []
+        # test_impossible_json: field=foo, operator=CONTAINS, value=None
+        # StringQueryObject.impacts_query("", CONTAINS) returns False.
+        self.registry.get_query(json.loads(test_impossible_json)["form_data"], errors=errors)
+        self.assertEqual(errors, [], "impacts_query=False must not produce an error")
+
+    def test_registry_does_not_store_errors_as_instance_state(self):
+        """Regression test for the cached-singleton race.
+
+        Pre-fix the registry kept `self.errors` and reset/mutated it on
+        every `get_query` call; concurrent requests against the same
+        module-cached registry would clobber each other. Post-fix the
+        attribute does not exist.
+        """
         self.registry.get_query(json.loads(test_impossible_json)["form_data"])
-        self.assertEqual(len(self.registry.errors), 1)
-        self.assertEqual(self.registry.errors[0][1]["field"], "foo")
+        self.assertFalse(
+            hasattr(self.registry, "errors"),
+            "MultiseekRegistry must not carry errors as instance state",
+        )
+
+    def test_get_query_errors_lists_are_independent(self):
+        """Two get_query calls each get their own errors list with no
+        cross-contamination. Pre-fix this was impossible because both
+        calls wrote to the same self.errors."""
+        bad_payload = json.dumps(
+            {
+                "form_data": [
+                    None,
+                    dict(field="foo", operator="BOGUS OP", value="x", prev_op=None),
+                ]
+            }
+        )
+        errors_a = []
+        errors_b = []
+
+        self.registry.get_query(json.loads(bad_payload)["form_data"], errors=errors_a)
+        self.registry.get_query(json.loads(test_json)["form_data"], errors=errors_b)
+
+        self.assertEqual(len(errors_a), 1)
+        self.assertEqual(len(errors_b), 0)
 
     def test_get_query(self):
         gq = self.registry.get_query(json.loads(test_json)["form_data"])
@@ -314,10 +364,10 @@ class TestMultiseekRegistry(TestCase):
         self.registry.get_query_for_model(json.loads(test_buggy_json))
 
     def test_recreate_form(self):
-        op = text(EQUALITY_OPS_ALL[0])
-        fld_noop = dict(field="foo", operator=op, value=u"foo", prev_op=None)
-        fld_and = dict(field="foo", operator=op, value=u"foo", prev_op=AND)
-        fld_or = dict(field="foo", operator=op, value=u"foo", prev_op=OR)
+        op = str(EQUALITY_OPS_ALL[0])
+        fld_noop = dict(field="foo", operator=op, value="foo", prev_op=None)
+        fld_and = dict(field="foo", operator=op, value="foo", prev_op=AND)
+        fld_or = dict(field="foo", operator=op, value="foo", prev_op=OR)
         res = self.registry.recreate_form(
             {
                 "form_data": [
@@ -338,25 +388,46 @@ class TestMultiseekRegistry(TestCase):
 
         self.maxDiff = None
 
-        ex = u"""$('#frame-0').multiseekFrame('addField', 'foo', 'equals', 'foo', null);
-$('#frame-0').multiseekFrame('addField', 'foo', 'equals', 'foo', 'or');
-$('#frame-0').multiseekFrame('addFrame', 'and');
-$('#frame-1').multiseekFrame('addField', 'foo', 'equals', 'foo', null);
-$('#frame-1').multiseekFrame('addField', 'foo', 'equals', 'foo', 'or');
-$('#frame-0').multiseekFrame('addField', 'foo', 'equals', 'foo', 'and');
-$('#frame-0').multiseekFrame('addFrame', 'or');
-$('#frame-2').multiseekFrame('addField', 'foo', 'equals', 'foo', null);
-$('#frame-2').multiseekFrame('addField', 'foo', 'equals', 'foo', 'or');
+        ex = """$('#frame-0').multiseekFrame('addField', "foo", "equals", "foo", null);
+$('#frame-0').multiseekFrame('addField', "foo", "equals", "foo", "or");
+$('#frame-0').multiseekFrame('addFrame', "and");
+$('#frame-1').multiseekFrame('addField', "foo", "equals", "foo", null);
+$('#frame-1').multiseekFrame('addField', "foo", "equals", "foo", "or");
+$('#frame-0').multiseekFrame('addField', "foo", "equals", "foo", "and");
+$('#frame-0').multiseekFrame('addFrame', "or");
+$('#frame-2').multiseekFrame('addField', "foo", "equals", "foo", null);
+$('#frame-2').multiseekFrame('addField', "foo", "equals", "foo", "or");
 \t\t$("select[name=order_1] option").eq(1).prop("selected", true);
 \t\t$("input[name=order_1_dir]").attr("checked", true);
 \t\t$("select[name=_ms_report_type] option").eq(1).prop("selected", true);
 \t\tif (window.Foundation) {
 \t\t\t$("input[name=order_1_dir]").next().toggleClass("checked", true)
-\t\t}\n""" % dict(
-            equal=EQUAL
-        )
+\t\t}\n"""
 
         self.assertEqual(ex, res)
+
+    def test_recreate_form_escapes_values(self):
+        # An autocomplete value is JSON with the label inside; a ``"`` in the
+        # label used to break JSON.parse, a ``'`` the whole script.
+        op = str(EQUALITY_OPS_ALL[0])
+        value = json.dumps([1, 'Pismo "Zdrowie" O\'Brien</script><b>'])
+        res = self.registry.recreate_form(
+            {"form_data": [None, dict(field="foo", operator=op, value=value, prev_op=None)]}
+        )
+        line = res.splitlines()[0]
+        prefix = "$('#frame-0').multiseekFrame('addField', "
+        self.assertTrue(line.startswith(prefix))
+        self.assertNotIn("</script>", res)
+        args = json.loads("[" + line[len(prefix) : -2] + "]")
+        self.assertEqual(args, ["foo", "equals", value, None])
+        self.assertEqual(json.loads(args[2]), json.loads(value))
+
+    def test_recreate_form_rejects_non_index_ordering(self):
+        form = {
+            "form_data": [None],
+            "ordering": {"%s0" % MULTISEEK_ORDERING_PREFIX: "1).x(alert(1)"},
+        }
+        self.assertRaises(ParseError, self.registry.recreate_form, form)
 
     def test_create_registry(self):
         create_registry(None, StringQueryObject("foo"))

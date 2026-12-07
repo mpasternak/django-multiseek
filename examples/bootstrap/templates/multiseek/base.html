@@ -1,0 +1,36 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% endblock %}</title>
+
+    {% comment %}All frontend deps come from static/multiseek/vendor/. Run `python manage.py fetch_assets` once during setup to download them. No CDN at runtime → CI doesn't depend on outbound network for JS.{% endcomment %}
+    <link rel="stylesheet" href="{% static 'multiseek/vendor/bootstrap/bootstrap.min.css' %}">
+    <link rel="stylesheet" href="{% static 'multiseek/vendor/flatpickr/flatpickr.min.css' %}">
+    {% comment %}Bundled multiseek style.css — gives .multiseek-fieldset the translucent grey background so nested frames are visually distinguishable.{% endcomment %}
+    <link rel="stylesheet" href="{% static 'multiseek/css/style.css' %}">
+
+    <script src="{% static 'multiseek/vendor/jquery/jquery-3.7.1.min.js' %}"></script>
+    <link rel="stylesheet" href="{% static 'multiseek/vendor/jquery-ui/jquery-ui.min.css' %}">
+    <script src="{% static 'multiseek/vendor/jquery-ui/jquery-ui.min.js' %}"></script>
+    <script src="{% static 'multiseek/vendor/flatpickr/flatpickr.min.js' %}"></script>
+
+    {% comment %}Select2 + django-autocomplete-light for the Author autocomplete field. DAL only ships an adapter — the real select2 library has to come from elsewhere.{% endcomment %}
+    <link rel="stylesheet" href="{% static 'multiseek/vendor/select2/select2.min.css' %}">
+    <script src="{% static 'multiseek/vendor/select2/select2.full.min.js' %}"></script>
+    <script src="{% static 'autocomplete_light/autocomplete_light.js' %}"></script>
+    <script src="{% static 'autocomplete_light/select2.js' %}"></script>
+
+    {% comment %}Local Bootstrap-flavored multiseek.js (overrides the bundled one because STATICFILES_DIRS lists our project static/ first).{% endcomment %}
+    {% block extrahead %}{% endblock %}
+</head>
+<body>
+<div class="container-fluid py-3">
+{% block content %}{% endblock %}
+</div>
+
+<script src="{% static 'multiseek/vendor/bootstrap/bootstrap.bundle.min.js' %}"></script>
+</body>
+</html>
