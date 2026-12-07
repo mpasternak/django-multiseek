@@ -388,15 +388,15 @@ class TestMultiseekRegistry(TestCase):
 
         self.maxDiff = None
 
-        ex = """$('#frame-0').multiseekFrame('addField', 'foo', 'equals', 'foo', null);
-$('#frame-0').multiseekFrame('addField', 'foo', 'equals', 'foo', 'or');
-$('#frame-0').multiseekFrame('addFrame', 'and');
-$('#frame-1').multiseekFrame('addField', 'foo', 'equals', 'foo', null);
-$('#frame-1').multiseekFrame('addField', 'foo', 'equals', 'foo', 'or');
-$('#frame-0').multiseekFrame('addField', 'foo', 'equals', 'foo', 'and');
-$('#frame-0').multiseekFrame('addFrame', 'or');
-$('#frame-2').multiseekFrame('addField', 'foo', 'equals', 'foo', null);
-$('#frame-2').multiseekFrame('addField', 'foo', 'equals', 'foo', 'or');
+        ex = """$('#frame-0').multiseekFrame('addField', "foo", "equals", "foo", null);
+$('#frame-0').multiseekFrame('addField', "foo", "equals", "foo", "or");
+$('#frame-0').multiseekFrame('addFrame', "and");
+$('#frame-1').multiseekFrame('addField', "foo", "equals", "foo", null);
+$('#frame-1').multiseekFrame('addField', "foo", "equals", "foo", "or");
+$('#frame-0').multiseekFrame('addField', "foo", "equals", "foo", "and");
+$('#frame-0').multiseekFrame('addFrame', "or");
+$('#frame-2').multiseekFrame('addField', "foo", "equals", "foo", null);
+$('#frame-2').multiseekFrame('addField', "foo", "equals", "foo", "or");
 \t\t$("select[name=order_1] option").eq(1).prop("selected", true);
 \t\t$("input[name=order_1_dir]").attr("checked", true);
 \t\t$("select[name=_ms_report_type] option").eq(1).prop("selected", true);
@@ -405,6 +405,29 @@ $('#frame-2').multiseekFrame('addField', 'foo', 'equals', 'foo', 'or');
 \t\t}\n"""
 
         self.assertEqual(ex, res)
+
+    def test_recreate_form_escapes_values(self):
+        # An autocomplete value is JSON with the label inside; a ``"`` in the
+        # label used to break JSON.parse, a ``'`` the whole script.
+        op = str(EQUALITY_OPS_ALL[0])
+        value = json.dumps([1, 'Pismo "Zdrowie" O\'Brien</script><b>'])
+        res = self.registry.recreate_form(
+            {"form_data": [None, dict(field="foo", operator=op, value=value, prev_op=None)]}
+        )
+        line = res.splitlines()[0]
+        prefix = "$('#frame-0').multiseekFrame('addField', "
+        self.assertTrue(line.startswith(prefix))
+        self.assertNotIn("</script>", res)
+        args = json.loads("[" + line[len(prefix) : -2] + "]")
+        self.assertEqual(args, ["foo", "equals", value, None])
+        self.assertEqual(json.loads(args[2]), json.loads(value))
+
+    def test_recreate_form_rejects_non_index_ordering(self):
+        form = {
+            "form_data": [None],
+            "ordering": {"%s0" % MULTISEEK_ORDERING_PREFIX: "1).x(alert(1)"},
+        }
+        self.assertRaises(ParseError, self.registry.recreate_form, form)
 
     def test_create_registry(self):
         create_registry(None, StringQueryObject("foo"))

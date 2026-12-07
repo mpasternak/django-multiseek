@@ -1,3 +1,16 @@
+0.10.4 (unreleased)
+-------------------
+
+* Escape the values written into the JavaScript that recreates a stored form
+  (``recreate_form``). They were pasted between single quotes as-is: a ``"``
+  in an autocomplete label broke ``JSON.parse`` in the browser, a ``'`` broke
+  the whole script, and stored text could run as code. Option indexes for
+  ordering and report type must now be integers (``ParseError`` otherwise).
+* A stored form naming a field the page does not offer (not public for this
+  user, disabled or renamed) no longer breaks the form: the condition is
+  dropped in the browser instead of failing with
+  ``p[this.getWidgetType()] is not a function``.
+
 0.10.3
 ------
 

@@ -96,7 +96,7 @@ class TestViews(RegistryMixin, TestCase):
         self.assertEqual(ret["js_value_lists"], '{"baz": ["a", "b", "c"]}')
         self.assertEqual(
             ret["js_init"],
-            "$('#frame-0').multiseekFrame('addField', 'foo', 'equals', 'foo', 'or');\n",
+            """$('#frame-0').multiseekFrame('addField', "foo", "equals", "foo", "or");\n""",
         )
 
     def test_reset_form(self):

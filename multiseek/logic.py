@@ -541,6 +541,37 @@ class ReportType:
         return False
 
 
+#: Characters that must not appear verbatim in a JS literal embedded in an
+#: inline ``<script>`` block (the set Django's ``json_script`` escapes;
+#: ``json.dumps`` already escapes quotes, backslashes and U+2028/U+2029).
+_JS_LITERAL_ESCAPES = {
+    ord("<"): "\\u003C",
+    ord(">"): "\\u003E",
+    ord("&"): "\\u0026",
+}
+
+
+def _as_int(value: Any) -> int:
+    """Index of an option from the stored form; anything else is a broken
+    (or forged) form."""
+    try:
+        return int(value)
+    except (TypeError, ValueError) as e:
+        raise ParseError(f"not an index: {value!r}") from e
+
+
+def js_string(value: Any) -> str:
+    """Return ``str(value)`` as a JavaScript string literal, safe to embed
+    in an inline ``<script>``.
+
+    Values used to be pasted between single quotes without any escaping, so
+    a label containing ``"`` (e.g. an autocomplete value, which is itself
+    JSON) broke ``JSON.parse`` in the browser and a ``'`` broke the whole
+    script -- or let the stored text run as code.
+    """
+    return json.dumps(str(value)).translate(_JS_LITERAL_ESCAPES)
+
+
 class _FrameInfo:
     frame = None
     field = None
@@ -806,7 +837,7 @@ class MultiseekRegistry:
 
         for elem in element[1:]:
             if isinstance(elem, list):
-                result.append("$('#frame-%s').multiseekFrame('addFrame', '%s')" % (current_frame, elem[0]))
+                result.append("$('#frame-%s').multiseekFrame('addFrame', %s)" % (current_frame, js_string(elem[0])))
                 result.extend(self.recreate_form_recursive(elem, info))
 
             else:
@@ -817,11 +848,20 @@ class MultiseekRegistry:
                 if prev_op is None or prev_op == "None":
                     prev_op = "null"
                 else:
-                    prev_op = "'" + prev_op + "'"
-                s = "$('#frame-%i').multiseekFrame('addField', '%s', '%s', '%s', %s)"
+                    prev_op = js_string(prev_op)
+                s = "$('#frame-%i').multiseekFrame('addField', %s, %s, %s, %s)"
                 value = self.get_field_by_name(elem["field"]).value_to_web(elem["value"])
 
-                result.append(s % (current_frame, elem["field"], elem["operator"], value, prev_op))
+                result.append(
+                    s
+                    % (
+                        current_frame,
+                        js_string(elem["field"]),
+                        js_string(elem["operator"]),
+                        js_string(value),
+                        prev_op,
+                    )
+                )
                 info.field += 1
 
         return result
@@ -854,7 +894,7 @@ class MultiseekRegistry:
                 key = "%s%s" % (MULTISEEK_ORDERING_PREFIX, no)
                 if key in ordering:
                     result.append(
-                        '\t\t$("select[name=%s] option").eq(%s).prop("selected", true)' % (key, ordering[key])
+                        '\t\t$("select[name=%s] option").eq(%i).prop("selected", true)' % (key, _as_int(ordering[key]))
                     )
                     # foundation.append(
                     #     '\t\t\t'
@@ -871,7 +911,7 @@ class MultiseekRegistry:
                 result.append(
                     "\t\t"
                     '$("select[name=%s] option").eq(%s).prop("selected", true)'
-                    % (MULTISEEK_REPORT_TYPE, data["report_type"])
+                    % (MULTISEEK_REPORT_TYPE, _as_int(data["report_type"]))
                 )
                 # foundation.append(
                 #     '\t\t\t'
