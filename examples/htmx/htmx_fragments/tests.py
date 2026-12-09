@@ -136,3 +136,39 @@ def test_typing_a_value_then_submitting_actually_filters(books_db):
             f"non-matching book {non_match.title!r} appeared — the submission "
             "did not actually filter (it likely posted a stale page-load json snapshot)"
         )
+
+
+@pytest.mark.django_db
+def test_add_field_over_max_fields_is_400_and_session_untouched(settings):
+    """The htmx endpoints store the form only after ``validate_form_data``,
+    so they obey ``MULTISEEK_MAX_FIELDS`` like ``results/`` does."""
+    from multiseek.views import MULTISEEK_SESSION_KEY
+
+    settings.MULTISEEK_MAX_FIELDS = 2
+    client = Client()
+    client.get("/multiseek/")  # seeds one default field
+    csrf = client.cookies["csrftoken"].value
+
+    assert client.post("/htmx/add-field/0/", HTTP_X_CSRFTOKEN=csrf).status_code == 200
+    before = client.session[MULTISEEK_SESSION_KEY]
+
+    for url in ("/htmx/add-field/0/", "/htmx/add-frame/0/"):
+        res = client.post(url, HTTP_X_CSRFTOKEN=csrf)
+        assert res.status_code == 400
+        assert res["Content-Type"].startswith("text/plain")
+        assert client.session[MULTISEEK_SESSION_KEY] == before
+
+
+@pytest.mark.django_db
+def test_set_ordering_with_a_broken_index_is_400():
+    from multiseek.views import MULTISEEK_SESSION_KEY
+
+    client = Client()
+    client.get("/multiseek/")
+    csrf = client.cookies["csrftoken"].value
+    before = client.session[MULTISEEK_SESSION_KEY]
+
+    res = client.post("/htmx/ordering/", data={"order_index": "x"}, HTTP_X_CSRFTOKEN=csrf)
+
+    assert res.status_code == 400
+    assert client.session[MULTISEEK_SESSION_KEY] == before

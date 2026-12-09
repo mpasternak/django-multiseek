@@ -1,3 +1,15 @@
+0.11.3
+------
+
+* Form validation (``validate_form_data``, used by ``results/``,
+  ``save_form/`` and ``load_form/<pk>``) limits the number of conditions
+  (fields) in one form, counted across all its frames: at most
+  ``MULTISEEK_MAX_FIELDS`` (new setting, default ``500``). A bigger form is
+  rejected like any other invalid form (``400`` text/plain, the session
+  keeps the previous form). ``validate_form_data`` takes a ``max_fields``
+  argument overriding the setting. The nesting depth limit is unchanged.
+* The htmx example validates the form before every write to the session.
+
 0.11.2
 ------
 

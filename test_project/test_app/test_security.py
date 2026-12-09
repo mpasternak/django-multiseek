@@ -9,10 +9,11 @@ from unittest import mock
 
 import pytest
 from django.contrib.auth.models import AnonymousUser, User
+from django.core.exceptions import ImproperlyConfigured
 from django.test import Client, RequestFactory
 from django.urls import reverse
 
-from multiseek.logic import ReportType, StringQueryObject, create_registry
+from multiseek.logic import ParseError, ReportType, StringQueryObject, create_registry
 from multiseek.models import SearchForm
 from multiseek.views import (
     ERR_FORM_OWNED_BY_OTHER,
@@ -542,4 +543,95 @@ def test_load_form_stores_normalized_form(client, owner):
     res = client.post(reverse("multiseek:load_form", args=(sf.pk,)))
 
     assert res.status_code == 302
+    assert client.session[MULTISEEK_SESSION_KEY] == VALID_FORM
+
+
+# --- 9. limit on the number of conditions (MULTISEEK_MAX_FIELDS) ------------
+
+
+def _cond(value="book", prev_op=None):
+    return {"field": "Title", "operator": "contains", "value": value, "prev_op": prev_op}
+
+
+def _flat_form(n):
+    return {"form_data": [None, _cond()] + [_cond(prev_op="or") for _ in range(n - 1)]}
+
+
+def _nested_form(per_frame, frames):
+    """``frames`` sub-frames, each with ``per_frame`` conditions."""
+    sub = [None, _cond()] + [_cond(prev_op="or") for _ in range(per_frame - 1)]
+    return {"form_data": [None] + [json.loads(json.dumps(sub)) for _ in range(frames)]}
+
+
+def test_validate_form_data_default_limit_is_500():
+    registry = multiseek_registry.registry
+
+    assert registry.validate_form_data(_flat_form(500))
+    with pytest.raises(ParseError, match="too many conditions"):
+        registry.validate_form_data(_flat_form(501))
+
+
+def test_validate_form_data_counts_conditions_in_all_frames(settings):
+    settings.MULTISEEK_MAX_FIELDS = 6
+    registry = multiseek_registry.registry
+
+    assert registry.validate_form_data(_nested_form(per_frame=2, frames=3))
+    with pytest.raises(ParseError, match="too many conditions"):
+        registry.validate_form_data(_nested_form(per_frame=2, frames=4))
+
+
+def test_validate_form_data_explicit_max_fields_overrides_setting(settings):
+    settings.MULTISEEK_MAX_FIELDS = 1
+    registry = multiseek_registry.registry
+
+    assert registry.validate_form_data(_flat_form(3), max_fields=3)
+
+
+@pytest.mark.parametrize("value", [0, -1, "500", None, True])
+def test_invalid_max_fields_setting_is_improperly_configured(settings, value):
+    settings.MULTISEEK_MAX_FIELDS = value
+
+    with pytest.raises(ImproperlyConfigured):
+        multiseek_registry.registry.validate_form_data(_flat_form(1))
+
+
+@pytest.mark.django_db
+def test_results_post_over_the_limit_is_400_and_session_untouched(client):
+    _set_session(client, **{MULTISEEK_SESSION_KEY: VALID_FORM})
+
+    res = client.post(reverse("multiseek:results"), {"json": json.dumps(_flat_form(501))})
+
+    assert res.status_code == 400
+    assert res["Content-Type"].startswith("text/plain")
+    assert client.session[MULTISEEK_SESSION_KEY] == VALID_FORM
+
+
+@pytest.mark.django_db
+def test_results_post_limit_follows_setting(client, settings):
+    settings.MULTISEEK_MAX_FIELDS = 3
+
+    assert client.post(reverse("multiseek:results"), {"json": json.dumps(_flat_form(3))}).status_code == 200
+    assert client.post(reverse("multiseek:results"), {"json": json.dumps(_flat_form(4))}).status_code == 400
+    assert json.loads(client.session[MULTISEEK_SESSION_KEY]) == _flat_form(3)
+
+
+def test_save_form_over_the_limit_is_rejected(client, owner, settings):
+    settings.MULTISEEK_MAX_FIELDS = 3
+    client.force_login(owner)
+    from multiseek.views import ERR_LOADING_DATA
+
+    assert _save(client, "big", json.dumps(_flat_form(4))) == {"result": str(ERR_LOADING_DATA)}
+    assert not SearchForm.objects.filter(name="big").exists()
+    assert _save(client, "ok", json.dumps(_flat_form(3)))["result"] == SAVED
+
+
+def test_load_form_over_the_limit_is_400(client, owner, settings):
+    sf = SearchForm.objects.create(name="big", owner=owner, public=True, data=json.dumps(_flat_form(4)))
+    settings.MULTISEEK_MAX_FIELDS = 3
+    _set_session(client, **{MULTISEEK_SESSION_KEY: VALID_FORM})
+
+    res = client.post(reverse("multiseek:load_form", args=(sf.pk,)))
+
+    assert res.status_code == 400
+    assert res["Content-Type"].startswith("text/plain")
     assert client.session[MULTISEEK_SESSION_KEY] == VALID_FORM

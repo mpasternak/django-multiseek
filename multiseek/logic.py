@@ -127,6 +127,22 @@ class ParseError(Exception):
     pass
 
 
+#: Default for the ``MULTISEEK_MAX_FIELDS`` setting: the most conditions
+#: (fields) one form may hold, counted across all its frames.
+DEFAULT_MAX_FIELDS = 500
+
+
+def get_max_fields() -> int:
+    """Return ``settings.MULTISEEK_MAX_FIELDS`` (default
+    :data:`DEFAULT_MAX_FIELDS`), the limit on conditions in one form."""
+    from django.conf import settings
+
+    value = getattr(settings, "MULTISEEK_MAX_FIELDS", DEFAULT_MAX_FIELDS)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ImproperlyConfigured("MULTISEEK_MAX_FIELDS must be a positive integer, got %r" % (value,))
+    return value
+
+
 def eventually_callable(obj):
     if callable(obj):
         return obj()
@@ -836,7 +852,7 @@ class MultiseekRegistry:
 
         return self.apply_ordering_to_queryset(retval, data)
 
-    def validate_form_data(self, data: Any, max_depth: int = 32) -> dict:
+    def validate_form_data(self, data: Any, max_depth: int = 32, max_fields: int | None = None) -> dict:
         """Check decoded form JSON before it is stored (e.g. in the session).
 
         Returns the form as a dict (pre-0.8 bare lists are wrapped in
@@ -844,6 +860,11 @@ class MultiseekRegistry:
         structure, :class:`UnknownField` for a field this registry does not
         know (any more) and :class:`UnknownOperation` for an unknown join
         (``and`` / ``or`` / ``andnot``).
+
+        A form may hold at most ``max_fields`` conditions (fields) in all
+        its frames together; ``None`` means the ``MULTISEEK_MAX_FIELDS``
+        setting (default 500). More is a :class:`ParseError`, as is nesting
+        deeper than ``max_depth`` frames.
 
         Values are not interpreted here (that may need database access);
         a value a field cannot read is reported as a parse error when the
@@ -856,7 +877,9 @@ class MultiseekRegistry:
 
         if "form_data" in data:
             # ``null`` is not a frame either: it would break building the query.
-            self._validate_frame(data["form_data"], max_depth)
+            if max_fields is None:
+                max_fields = get_max_fields()
+            self._validate_frame(data["form_data"], max_depth, [max_fields])
 
         ordering = data.get("ordering")
         if ordering is not None:
@@ -872,7 +895,9 @@ class MultiseekRegistry:
 
         return data
 
-    def _validate_frame(self, frame: Any, depth: int) -> None:
+    def _validate_frame(self, frame: Any, depth: int, fields_left: list[int]) -> None:
+        # ``fields_left`` is a one-element list shared by all frames of the
+        # form: how many more conditions it may hold.
         if depth <= 0:
             raise ParseError("form is nested too deeply")
         if not isinstance(frame, list) or not frame:
@@ -882,10 +907,13 @@ class MultiseekRegistry:
 
         for elem in frame[1:]:
             if isinstance(elem, list):
-                self._validate_frame(elem, depth - 1)
+                self._validate_frame(elem, depth - 1, fields_left)
                 continue
             if not isinstance(elem, dict):
                 raise ParseError("unexpected element %r" % (elem,))
+            fields_left[0] -= 1
+            if fields_left[0] < 0:
+                raise ParseError("form has too many conditions")
             for key in ("field", "operator", "value"):
                 if key not in elem:
                     raise ParseError("key %s not found in field %r" % (key, elem))

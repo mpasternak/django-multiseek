@@ -36,7 +36,7 @@ from django.shortcuts import render
 from django.views.decorators.csrf import csrf_protect
 
 from multiseek import AND, ANDNOT, OR
-from multiseek.logic import get_registry
+from multiseek.logic import ParseError, UnknownField, UnknownOperation, get_registry
 from multiseek.views import MULTISEEK_SESSION_KEY, MultiseekResults
 
 logger = logging.getLogger(__name__)
@@ -88,8 +88,20 @@ def _load_form(session):
 
 
 def _save_form(session, data):
+    """Validate ``data`` and store it in the session.
+
+    Runs the same check as ``results/`` (``validate_form_data``: structure,
+    known fields, nesting depth, ``MULTISEEK_MAX_FIELDS``). Returns ``None``
+    when stored, or a 400 response -- the session keeps the previous form.
+    """
+    try:
+        data = _registry().validate_form_data(data)
+    except (ParseError, UnknownField, UnknownOperation) as e:
+        logger.warning("htmx: rejected form data: %s: %s", type(e).__name__, e)
+        return _bad_request("Form rejected (invalid or too many conditions)")
     session[MULTISEEK_SESSION_KEY] = json.dumps(data)
     session.modified = True
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +334,9 @@ def add_field(request, elpath):
     # ones default to "and" (the bundled UI's convention).
     prev_op = None if len(frame) == 1 else AND
     frame.append(_default_field_entry(registry, prev_op))
-    _save_form(request.session, data)
+    rejected = _save_form(request.session, data)
+    if rejected is not None:
+        return rejected
 
     new_parts = parts + [len(frame) - 1]
     return _render_field(request, registry, data["form_data"], new_parts)
@@ -350,7 +364,9 @@ def add_frame(request, elpath):
     # A sub-frame is itself a list: [prev_op, default_field_dict].
     new_subframe = [prev_op, _default_field_entry(registry, None)]
     frame.append(new_subframe)
-    _save_form(request.session, data)
+    rejected = _save_form(request.session, data)
+    if rejected is not None:
+        return rejected
 
     new_parts = parts + [len(frame) - 1]
     return _render_frame(request, registry, data["form_data"], new_parts, prev_op)
@@ -409,7 +425,9 @@ def delete_element(request, elpath):
         elif isinstance(first, list) and first:
             first[0] = None
 
-    _save_form(request.session, data)
+    rejected = _save_form(request.session, data)
+    if rejected is not None:
+        return rejected
 
     # Re-render the parent frame so every surviving child's path is fresh.
     registry = _registry()
@@ -453,7 +471,9 @@ def change_field_type(request, elpath):
     node["field"] = new_field_label
     node["operator"] = str(field_def.ops[0])
     node["value"] = ""
-    _save_form(request.session, data)
+    rejected = _save_form(request.session, data)
+    if rejected is not None:
+        return rejected
 
     # Return the full re-rendered field fragment so the operator select
     # (which depends on the field type) also refreshes. htmx swaps the entire
@@ -511,7 +531,9 @@ def set_field_value(request, elpath):
     elif "value" in request.POST:
         node["value"] = request.POST["value"]
 
-    _save_form(request.session, data)
+    rejected = _save_form(request.session, data)
+    if rejected is not None:
+        return rejected
     return HttpResponse("")
 
 
@@ -539,7 +561,9 @@ def set_field_prev_op(request, elpath):
         node[0] = prev_op
     else:
         return _bad_request("Bad path")
-    _save_form(request.session, data)
+    rejected = _save_form(request.session, data)
+    if rejected is not None:
+        return rejected
     return HttpResponse("")
 
 
@@ -567,7 +591,9 @@ def set_ordering(request):
     else:
         ordering.pop("order_0_dir", None)
     data["ordering"] = ordering
-    _save_form(request.session, data)
+    rejected = _save_form(request.session, data)
+    if rejected is not None:
+        return rejected
     return HttpResponse("")
 
 
@@ -579,7 +605,9 @@ def set_report_type(request):
     idx = request.POST.get("report_type", "")
     data = _load_form(request.session)
     data["report_type"] = idx
-    _save_form(request.session, data)
+    rejected = _save_form(request.session, data)
+    if rejected is not None:
+        return rejected
     return HttpResponse("")
 
 
@@ -645,7 +673,9 @@ def autocomplete_pick(request, elpath):
 
     node["value"] = request.POST.get("pk", "")
     node["_label"] = request.POST.get("label", "")
-    _save_form(request.session, data)
+    rejected = _save_form(request.session, data)
+    if rejected is not None:
+        return rejected
 
     return _render_value_widget(request, _registry(), data["form_data"], parts)
 

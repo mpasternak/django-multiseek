@@ -35,6 +35,11 @@ No changes to the multiseek package itself are required.
 invalid JSON, an unknown field or join (`prev_op`) or a broken structure
 answers `400` (plain text) and the session is left unchanged. An unknown
 operator is accepted and reported as a form error on the results page.
+The same check runs in `save_form/`, `load_form/<pk>` and before every write
+of the htmx example. It also limits the size of a form: at most
+`MULTISEEK_MAX_FIELDS` conditions (fields) in all frames together (default
+`500`) and at most 32 levels of nested frames; a bigger form is rejected the
+same way (`400`, session unchanged).
 
 The `form_data` JSON shape is `[prev_op, …elements]`. An element is either:
 - a `dict` with keys `field` (registered field label), `operator` (translated operator), `value` (web-shaped value), `prev_op` (`null` for first element in a group, otherwise `"and"|"or"|"andnot"`); or

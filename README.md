@@ -32,6 +32,15 @@ Or with uv:
 
     uv add django-multiseek
 
+Settings
+--------
+
+* `MULTISEEK_REGISTRY` — dotted path of the module holding your registry.
+* `MULTISEEK_MAX_FIELDS` — the most conditions (fields) one search form may
+  hold, counted across all its frames (default `500`). A form sent, saved or
+  loaded with more is rejected (`400`, the session keeps the previous form).
+  Must be a positive integer.
+
 Example projects (recommended starting point)
 ---------------------------------------------
 
