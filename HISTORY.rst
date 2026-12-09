@@ -1,3 +1,14 @@
+0.11.2
+------
+
+* JSON responses (``remove-from-results/<pk>``,
+  ``remove-from-removed-results/<pk>``) are created per request.
+  ``multiseek.views.JSON_OK`` is now a function returning a new response
+  (``json_ok()``); code that returned ``JSON_OK`` itself must call it.
+* ``validate_form_data`` rejects ``"form_data": null``.
+* ``save_form`` and ``load_form`` store the validated, normalized form
+  instead of the raw text.
+
 0.11.1
 ------
 

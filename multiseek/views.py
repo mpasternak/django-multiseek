@@ -4,8 +4,8 @@ import logging
 from django import http, shortcuts
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpResponseNotFound
-from django.http.response import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpResponseNotFound, JsonResponse
+from django.http.response import HttpResponseRedirect
 from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -243,14 +243,16 @@ def load_form(request, search_form_pk, registry=None):
 
     if registry is None:
         registry = getattr(settings, "MULTISEEK_REGISTRY", None)
+    data = sf.data
     if registry is not None:
         try:
-            parse_form_json(registry, sf.data)
+            # Store the validated form, not the raw text from the database.
+            data = json.dumps(parse_form_json(registry, sf.data))
         except ValueError as e:
             logger.warning("multiseek: saved form %s cannot be loaded: %s", sf.pk, e)
             return form_error_response()
 
-    request.session[MULTISEEK_SESSION_KEY] = sf.data
+    request.session[MULTISEEK_SESSION_KEY] = data
     return shortcuts.redirect(local_url(request, "index", ".."))
 
 
@@ -309,6 +311,9 @@ class MultiseekSaveForm(MultiseekPageMixin, JSONResponseMixin, TemplateView):
             get_registry(self.registry).recreate_form_steps(data)
         except (TypeError, UnknownField, ParseError, UnknownOperation, RecursionError):
             return dict(result=str(ERR_LOADING_DATA))
+
+        # Save the validated form, not the raw text from the request.
+        _json = json.dumps(data)
 
         if not name:
             return dict(result=str(ERR_FORM_NAME))
@@ -445,7 +450,18 @@ class MultiseekResults(MultiseekPageMixin, ListView):
         )
 
 
-JSON_OK = HttpResponse(json.dumps({"status": "OK"}), content_type="application/json")
+def json_ok():
+    """A new ``{"status": "OK"}`` JSON response.
+
+    Always a new object: middleware (sessions, CSRF) adds headers and
+    cookies to the response it gets, so a response must never be shared
+    between requests.
+    """
+    return JsonResponse({"status": "OK"})
+
+
+# Backwards compatibility: a factory, not a response object -- call it.
+JSON_OK = json_ok
 
 
 def manually_add_or_remove(request, pk, add=True):
@@ -467,7 +483,7 @@ def manually_add_or_remove(request, pk, add=True):
 
     request.session[MULTISEEK_SESSION_KEY_REMOVED] = list(data)
 
-    return JSON_OK
+    return json_ok()
 
 
 @never_cache

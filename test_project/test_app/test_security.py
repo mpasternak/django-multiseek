@@ -323,6 +323,7 @@ def test_reenable_removed_post_redirects_to_results_not_referer(client):
         json.dumps({"form_data": [None, "just a string"]}),
         json.dumps({"form_data": [None, {"field": "Title", "operator": "contains", "value": {"a": 1}}]}),
         json.dumps({"form_data": "nope"}),
+        json.dumps({"form_data": None}),
         json.dumps({"form_data": [None], "ordering": {"order_0": "x"}}),
         json.dumps({"form_data": [None], "report_type": "x"}),
     ],
@@ -456,3 +457,89 @@ def test_registry_steps_match_legacy_js():
     data = json.loads(VALID_FORM)
     assert registry.recreate_form_steps(data)[0]["op"] == "addField"
     assert "multiseekFrame('addField', \"Title\"" in registry.recreate_form(data)
+
+
+# --- 7. JSON responses are created per request ------------------------------
+
+
+def _remove_with_session(pk):
+    from django.contrib.sessions.middleware import SessionMiddleware
+
+    from multiseek import views
+
+    request = RequestFactory().post(f"/remove/{pk}")
+    request.user = AnonymousUser()
+    middleware = SessionMiddleware(lambda req: views.manually_add_or_remove(req, pk))
+    return middleware(request)
+
+
+@pytest.mark.django_db
+def test_manually_add_or_remove_returns_a_new_response_each_time(settings):
+    settings.SESSION_ENGINE = "django.contrib.sessions.backends.signed_cookies"
+
+    first = _remove_with_session(1)
+    first_cookie = first.cookies[settings.SESSION_COOKIE_NAME].value
+    second = _remove_with_session(2)
+
+    assert first is not second
+    assert json.loads(first.content) == {"status": "OK"}
+    assert first["Content-Type"] == "application/json"
+    # The session cookie set for the second request does not end up in the
+    # response to the first one.
+    assert first.cookies[settings.SESSION_COOKIE_NAME].value == first_cookie
+    assert second.cookies[settings.SESSION_COOKIE_NAME].value != first_cookie
+
+
+@pytest.mark.django_db
+def test_remove_by_hand_session_cookie_not_shared_between_clients():
+    one, two = Client(), Client()
+
+    res_one = one.post(reverse("multiseek:remove_from_results", args=(1,)))
+    cookie_one = res_one.cookies["sessionid"].value
+    res_two = two.post(reverse("multiseek:remove_from_results", args=(2,)))
+
+    assert res_one is not res_two
+    assert res_one.cookies["sessionid"].value == cookie_one
+    assert res_two.cookies["sessionid"].value != cookie_one
+    assert one.session[MULTISEEK_SESSION_KEY_REMOVED] == [1]
+    assert two.session[MULTISEEK_SESSION_KEY_REMOVED] == [2]
+
+
+def test_json_ok_is_not_a_shared_response():
+    from django.http import HttpResponseBase
+
+    from multiseek import views
+
+    assert not isinstance(views.JSON_OK, HttpResponseBase)
+    assert views.JSON_OK() is not views.JSON_OK()
+
+
+# --- 8. saved and loaded forms are stored normalized ------------------------
+
+BARE_LIST_FORM = '[null,   {"field": "Title", "operator": "contains", "value": "book", "prev_op": null}]'
+
+
+def test_save_form_null_form_data_is_rejected(client, owner):
+    client.force_login(owner)
+    from multiseek.views import ERR_LOADING_DATA
+
+    assert _save(client, "nulled", json.dumps({"form_data": None})) == {"result": str(ERR_LOADING_DATA)}
+    assert not SearchForm.objects.filter(name="nulled").exists()
+
+
+def test_save_form_stores_normalized_form(client, owner):
+    client.force_login(owner)
+
+    assert _save(client, "bare", BARE_LIST_FORM)["result"] == SAVED
+
+    assert json.loads(SearchForm.objects.get(name="bare").data) == json.loads(VALID_FORM)
+    assert SearchForm.objects.get(name="bare").data == VALID_FORM
+
+
+def test_load_form_stores_normalized_form(client, owner):
+    sf = SearchForm.objects.create(name="bare", owner=owner, public=True, data=BARE_LIST_FORM)
+
+    res = client.post(reverse("multiseek:load_form", args=(sf.pk,)))
+
+    assert res.status_code == 302
+    assert client.session[MULTISEEK_SESSION_KEY] == VALID_FORM

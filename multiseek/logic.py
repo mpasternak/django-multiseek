@@ -854,7 +854,8 @@ class MultiseekRegistry:
         if not isinstance(data, dict):
             raise ParseError("form data must be an object, got %s" % type(data).__name__)
 
-        if data.get("form_data") is not None:
+        if "form_data" in data:
+            # ``null`` is not a frame either: it would break building the query.
             self._validate_frame(data["form_data"], max_depth)
 
         ordering = data.get("ordering")
