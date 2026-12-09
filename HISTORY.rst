@@ -1,3 +1,13 @@
+0.11.1
+------
+
+* Form validation (``validate_form_data``, used by ``results/``,
+  ``load_form`` and ``save_form``) no longer rejects an operator the field
+  does not know. Operators are translated labels, so a form sent or saved
+  in another language names them differently; such a condition is stored
+  and reported as a form error on the results page, as before 0.11.0.
+  Unknown fields, unknown joins and broken structures still answer 400.
+
 0.11.0
 ------
 

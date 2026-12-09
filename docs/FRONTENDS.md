@@ -32,8 +32,9 @@ No changes to the multiseek package itself are required.
 | `POST /multiseek/reenable-removed-ids/` | POST | `csrfmiddlewaretoken` | Clears the excluded set, redirects to `results/`. A `GET` only redirects. |
 
 `POST /multiseek/results/` validates the JSON before storing it in the session:
-invalid JSON, an unknown field or operator answers `400` (plain text) and the
-session is left unchanged.
+invalid JSON, an unknown field or join (`prev_op`) or a broken structure
+answers `400` (plain text) and the session is left unchanged. An unknown
+operator is accepted and reported as a form error on the results page.
 
 The `form_data` JSON shape is `[prev_op, …elements]`. An element is either:
 - a `dict` with keys `field` (registered field label), `operator` (translated operator), `value` (web-shaped value), `prev_op` (`null` for first element in a group, otherwise `"and"|"or"|"andnot"`); or

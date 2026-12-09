@@ -842,8 +842,8 @@ class MultiseekRegistry:
         Returns the form as a dict (pre-0.8 bare lists are wrapped in
         ``{"form_data": ...}``). Raises :class:`ParseError` for a broken
         structure, :class:`UnknownField` for a field this registry does not
-        know (any more) and :class:`UnknownOperation` for an operator or
-        join the field does not support.
+        know (any more) and :class:`UnknownOperation` for an unknown join
+        (``and`` / ``or`` / ``andnot``).
 
         Values are not interpreted here (that may need database access);
         a value a field cannot read is reported as a parse error when the
@@ -892,11 +892,12 @@ class MultiseekRegistry:
                 raise ParseError("field and operator must be strings: %r" % (elem,))
             if elem["value"] is not None and not isinstance(elem["value"], (str, int, float)):
                 raise ParseError("unexpected value %r" % (elem["value"],))
-            f = self.get_field_by_name(elem["field"])
-            if f is None:
+            if self.get_field_by_name(elem["field"]) is None:
                 raise UnknownField("Field type %r not found!" % (elem["field"],))
-            if elem["operator"] not in [str(x) for x in f.ops]:
-                raise UnknownOperation("Operation %r not valid for field %r" % (elem["operator"], elem["field"]))
+            # An operator the field does not know is not rejected here:
+            # operators are translated labels, so a form saved or sent in
+            # another language names them differently. The query reports
+            # it as a form error instead (``get_query``'s ``errors``).
             if elem.get("prev_op") not in (AND, OR, ANDNOT, None):
                 raise UnknownOperation("prev_op = %r" % (elem.get("prev_op"),))
 

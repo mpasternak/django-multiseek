@@ -318,7 +318,7 @@ def test_reenable_removed_post_redirects_to_results_not_referer(client):
         "[" * 100000,
         json.dumps("a string"),
         json.dumps({"form_data": [None, {"field": "No such field", "operator": "contains", "value": "x"}]}),
-        json.dumps({"form_data": [None, {"field": "Title", "operator": "no such op", "value": "x"}]}),
+        json.dumps({"form_data": [None, {"field": "Title", "operator": "contains", "value": "x", "prev_op": "xor"}]}),
         json.dumps({"form_data": [None, {"field": "Title", "operator": "contains"}]}),
         json.dumps({"form_data": [None, "just a string"]}),
         json.dumps({"form_data": [None, {"field": "Title", "operator": "contains", "value": {"a": 1}}]}),
@@ -346,6 +346,18 @@ def test_results_post_valid_form_is_stored(client):
     res = client.post(reverse("multiseek:results"), {"json": VALID_FORM})
     assert res.status_code == 200
     assert client.session[MULTISEEK_SESSION_KEY] == VALID_FORM
+
+
+@pytest.mark.django_db
+def test_results_post_unknown_operator_is_a_form_error(client):
+    """Operators are translated labels: a form sent in another language is
+    stored and reported as a form error, not rejected."""
+    form = json.dumps({"form_data": [None, {"field": "Title", "operator": "równy", "value": "x"}]})
+    res = client.post(reverse("multiseek:results"), {"json": form})
+    assert res.status_code == 200
+    assert res.context["errors"]
+    assert client.session[MULTISEEK_SESSION_KEY] == form
+    assert client.get(reverse("multiseek:index")).status_code == 200
 
 
 @pytest.mark.django_db
