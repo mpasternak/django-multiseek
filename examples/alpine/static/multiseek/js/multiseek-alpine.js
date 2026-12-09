@@ -29,6 +29,28 @@
         }
     }
 
+    // Page settings (multiseek_head.html); globals set by older templates win.
+    const pageConfig = readJSON("multiseek-config") || {};
+    if (window.multiseekCSRFToken === undefined)
+        window.multiseekCSRFToken = pageConfig.csrfToken || "";
+    if (window.djangoLanguageCode === undefined)
+        window.djangoLanguageCode = pageConfig.languageCode || "en";
+
+    // State-changing actions (reset, load a saved form) are POST requests
+    // with the CSRF token, never plain links.
+    function postAndGo(url) {
+        const form = document.createElement("form");
+        form.method = "post";
+        form.action = url;
+        const csrfInput = document.createElement("input");
+        csrfInput.type = "hidden";
+        csrfInput.name = "csrfmiddlewaretoken";
+        csrfInput.value = window.multiseekCSRFToken || "";
+        form.appendChild(csrfInput);
+        document.body.appendChild(form);
+        form.submit();
+    }
+
     let _uidCounter = 0;
     function nextUid() {
         _uidCounter += 1;
@@ -460,13 +482,13 @@
             },
 
             resetForm() {
-                window.location.href = "./reset/";
+                postAndGo("./reset/");
             },
 
             loadForm(pk) {
                 if (!pk) return;
                 if (confirm("Are you sure you want to load selected form?")) {
-                    window.location.href = "./load_form/" + pk;
+                    postAndGo("./load_form/" + encodeURIComponent(pk));
                 }
             },
 

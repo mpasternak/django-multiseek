@@ -21,12 +21,47 @@ if (typeof String.prototype.startsWith != 'function') {
 
 if (window.multiseek == undefined) window.multiseek = {};
 
+/* Page settings and form description are read from JSON data blocks
+ * (<script type="application/json">, see multiseek_head.html and
+ * multiseek_fields.html), so pages need no inline script and work under a
+ * Content-Security-Policy without 'unsafe-inline'. Globals set by older
+ * templates (djangoLanguageCode, multiseekCSRFToken, ...) still win. */
+function multiseekReadJSON(id) {
+    var element = document.getElementById(id);
+    if (!element)
+        return null;
+    try {
+        return JSON.parse(element.textContent);
+    } catch (e) {
+        if (window.console)
+            console.error("multiseek: cannot parse #" + id, e);
+        return null;
+    }
+}
+
+(function () {
+    var config = multiseekReadJSON("multiseek-config") || {};
+    var defaults = {
+        djangoLanguageCode: config.languageCode || "en",
+        multiseekDateFormat: config.dateFormat || "Y-m-d",
+        multiseekDateWeekStart: config.dateWeekStart === undefined ? 1 : config.dateWeekStart,
+        multiseekCSRFToken: config.csrfToken || ""
+    };
+    for (var name in defaults) {
+        if (window[name] === undefined)
+            window[name] = defaults[name];
+    }
+})();
+
 multiseek = {
     frame_counter: 0,
     field_counter: 0,
     autocomplete_counter: 0,
     LOAD_FORM_URL: './load_form/',
     SAVE_FORM_URL: './save_form/',
+    RESET_FORM_URL: './reset/',
+    REMOVE_FROM_RESULTS_URL: '../remove-from-results/',
+    REMOVE_FROM_REMOVED_RESULTS_URL: '../remove-from-removed-results/',
 
     widgetMapping: {
         'string': 'multiseekStringValue',
@@ -62,9 +97,9 @@ $.widget("multiseek.multiseekBase", {
             .attr("id", "prev-op")
             .addClass("multiseek-prev-op form-select form-select-sm")
             .append([
-                $("<option/>").html(gettext("and")).attr("value", "and"),
-                $("<option/>").html(gettext("or")).attr("value", "or"),
-                $("<option/>").html(gettext("and not")).attr("value", "andnot")
+                $("<option/>").text(gettext("and")).attr("value", "and"),
+                $("<option/>").text(gettext("or")).attr("value", "or"),
+                $("<option/>").text(gettext("and not")).attr("value", "andnot")
             ])
     },
 
@@ -215,7 +250,7 @@ $.widget("multiseek.multiseekAutocompleteValue", $.multiseek.multiseekBaseValue,
                         .attr("data-autocomplete-light-url", this.options.url)
                         .attr("data-autocomplete-light-function", "select2")
                         .attr("data-autocomplete-light-language", djangoLanguageCode)
-                        .attr("data-html", "")
+                        /* No "data-html": select2 must render labels as text. */
                         .attr("data-placeholder", gettext("Click and begin typing to look up..."))
                         .addClass("form-select form-select-sm")
                 ])
@@ -243,7 +278,7 @@ $.widget("multiseek.multiseekValueListValue", $.multiseek.multiseekBaseValue, {
             .attr("id", "value");
 
         value_lists[this.options.fieldName].forEach(function (v) {
-            element.append($('<option/>').val(v).html(v));
+            element.append($('<option/>').val(v).text(v));
         });
         this.element.append(element);
     },
@@ -370,7 +405,7 @@ $.widget("multiseek.multiseekField", $.multiseek.multiseekBase, {
         var select = this.typeSelect();
         select.children().remove();
         fields.forEach(function (value) {
-            select.append($('<option/>').val(value).html(value));
+            select.append($('<option/>').val(value).text(value));
         });
         this.typeSelect().change();
     },
@@ -392,7 +427,7 @@ $.widget("multiseek.multiseekField", $.multiseek.multiseekBase, {
             return;
 
         ops[this.getFieldName()].forEach(function (value) {
-            ops_select.append($('<option/>').val(value).html(value));
+            ops_select.append($('<option/>').val(value).text(value));
         });
         ops_select.change();
     },
@@ -644,7 +679,7 @@ $.widget("multiseek.multiseekFrame", $.multiseek.multiseekBase, {
                     .addClass("col-1")
                     .append(
                         $("<button/>")
-                            .html("&times;")
+                            .text("\u00d7")
                             .attr("id", "close-button")
                             .attr("type", "button")
                             .addClass('btn btn-danger btn-sm')
@@ -776,14 +811,43 @@ function submitEvent(button) {
     form.submit().remove();
 }
 
+/* CSRF token for POST requests: window.multiseekCSRFToken (set from the
+ * page config), a csrfmiddlewaretoken field on the page, or the csrftoken
+ * cookie (unless it is HttpOnly). */
+multiseek.csrfToken = function () {
+    if (window.multiseekCSRFToken)
+        return window.multiseekCSRFToken;
+    var field = document.querySelector('input[name="csrfmiddlewaretoken"]');
+    if (field && field.value)
+        return field.value;
+    var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+};
+
+/* Navigate by submitting a POST form (state-changing actions must not be
+ * plain links: GET requests have no side effects). */
+multiseek.postAndGo = function (url, data) {
+    var form = $("<form/>").attr({method: "post", action: url});
+    var fields = $.extend({}, data || {}, {csrfmiddlewaretoken: multiseek.csrfToken()});
+    $.each(fields, function (name, value) {
+        form.append($("<input/>").attr({type: "hidden", name: name}).val(value));
+    });
+    $("body").append(form);
+    form.submit();
+};
+
+multiseek.loadFormById = function (pk) {
+    multiseek.postAndGo(multiseek.LOAD_FORM_URL + encodeURIComponent(pk));
+};
+
 function resetForm(button) {
-    location.href = './reset/';
+    multiseek.postAndGo(multiseek.RESET_FORM_URL);
 }
 
 function updateFormSelector(pk, value) {
     if ($("#formsSelector option[value=" + pk + "]").length == 0)
         $("#formsSelector").append(
-            $("<option/>").val(pk).html(value)
+            $("<option/>").val(pk).text(value)
         );
     $("#formsSelector").show();
 }
@@ -861,8 +925,9 @@ function saveFormRest2(dct) {
 }
 
 function loadForm(select) {
-    if (confirm(gettext("Are you sure you want to load selected form?")))
-        location.href = multiseek.LOAD_FORM_URL + $(select).val();
+    var pk = $(select).val();
+    if (pk && confirm(gettext("Are you sure you want to load selected form?")))
+        multiseek.loadFormById(pk);
     $(select).val('');
 }
 
@@ -871,14 +936,110 @@ window.multiseek.removeFromResults = function (id) {
     var deco = elem.css("text-decoration");
 
     var css_after = 'line-through';
-    var url = '../remove-from-results/' + id;
+    var url = multiseek.REMOVE_FROM_RESULTS_URL + encodeURIComponent(id);
 
     if (deco.startsWith("line-through")) {
         css_after = 'none';
-        url = '../remove-from-removed-results/' + id;
+        url = multiseek.REMOVE_FROM_REMOVED_RESULTS_URL + encodeURIComponent(id);
     }
 
-    $.get(url, function (data) {
+    return $.post(url, {csrfmiddlewaretoken: multiseek.csrfToken()}, function (data) {
         elem.css("text-decoration", css_after);
     });
 };
+
+/* Replay steps from MultiseekRegistry.recreate_form_steps() -- rebuilds
+ * a form stored in the session. */
+multiseek.applyFormSteps = function (steps) {
+    function named(selector, name) {
+        return $(selector).filter(function () {
+            return this.name === name;
+        });
+    }
+
+    (steps || []).forEach(function (step) {
+        switch (step.op) {
+            case 'addFrame':
+                $("#frame-" + step.frame).multiseekFrame('addFrame', step.prevOp);
+                break;
+            case 'addField':
+                $("#frame-" + step.frame).multiseekFrame(
+                    'addField', step.field, step.operator, step.value, step.prevOp);
+                break;
+            case 'select':
+                named("select", step.name).find("option").eq(step.index).prop("selected", true);
+                break;
+            case 'check':
+                var input = named("input", step.name).prop("checked", true);
+                if (window.Foundation)
+                    input.next().toggleClass("checked", true);
+                break;
+        }
+    });
+};
+
+/* Build the form from the JSON block rendered by multiseek_fields.html.
+ * Sets the globals (fields, ops, types, value_lists, autocompletes,
+ * last_field_remove_message, removed) the widgets -- and older custom
+ * code -- use. */
+multiseek.initForm = function (config) {
+    config = config || multiseekReadJSON("multiseek-form-config");
+    if (!config)
+        return false;
+
+    window.fields = config.fields || [];
+    window.ops = config.ops || {};
+    window.types = config.types || {};
+    window.value_lists = config.valueLists || {};
+    window.autocompletes = config.autocompletes || {};
+    window.last_field_remove_message = config.lastFieldRemoveMessage || '';
+    window.removed = config.removed || [];
+
+    $("#frame-0").multiseekFrame();
+    if (config.initializeEmptyForm)
+        $("#frame-0").multiseekFrame("addField");
+    multiseek.applyFormSteps(config.init);
+
+    if (config.hasSavedForms)
+        $("#formsSelector").show();
+    else
+        $("#formsSelector").hide();
+    return true;
+};
+
+/* Event handlers for the bundled templates: data-multiseek-action
+ * attributes instead of inline onclick/onchange. */
+$(document).on("click", "[data-multiseek-action]", function (evt) {
+    var action = $(this).data("multiseek-action");
+    if (action === "submit") {
+        evt.preventDefault();
+        submitEvent(this);
+    } else if (action === "reset") {
+        evt.preventDefault();
+        resetForm(this);
+    } else if (action === "save") {
+        evt.preventDefault();
+        saveForm(this);
+    } else if (action === "remove-from-results") {
+        evt.preventDefault();
+        multiseek.removeFromResults($(this).data("multiseek-id"));
+    }
+});
+
+$(document).on("change", "[data-multiseek-action=load]", function () {
+    loadForm(this);
+});
+
+$(document).on("change", "[data-multiseek-autosubmit]", function () {
+    $("#sendQueryButton").click();
+});
+
+$(document).on("submit", "form[data-multiseek-confirm]", function (evt) {
+    if (!confirm($(this).data("multiseek-confirm")))
+        evt.preventDefault();
+});
+
+$(function () {
+    $("#jq-error").hide();
+    multiseek.initForm();
+});

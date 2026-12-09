@@ -4,11 +4,11 @@
     <div class="grid-x">
         <div class="large-6 cell">
             <div class="button-group">
-                <button type="button" class="button" onclick="submitEvent(this); return false;" id="sendQueryButton">
+                <button type="button" class="button" data-multiseek-action="submit" id="sendQueryButton">
                     {% trans "Send query" %}
                 </button>
 
-                <button type="button" class="button alert" onclick="resetForm(this); return false;"
+                <button type="button" class="button alert" data-multiseek-action="reset"
                         id="resetFormButton">
                     {% trans "Reset form" %}
                 </button>
@@ -16,14 +16,14 @@
                 {% if user_allowed_to_save_forms %}
                     <button type="button"
                             class="button warning"
-                            onclick="saveForm(this);return false;" id="saveFormButton">
+                            data-multiseek-action="save" id="saveFormButton">
                         {% trans "Save form" %}
                     </button>
                 {% endif %}
             </div>
         </div>
         <div class="large-6 cell">
-            <select name="load" onchange="loadForm(this);" id="formsSelector">
+            <select name="load" data-multiseek-action="load" id="formsSelector">
                 <option value="">{% trans "choose form to load..." %}</option>
                 {% for form in saved_forms %}
                     <option value="{{ form.pk }}">{{ form }}</option>

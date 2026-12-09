@@ -255,3 +255,11 @@ msgstr "y no"
 
 #~ msgid "not in"
 #~ msgstr "poza zakresem"
+
+#: multiseek/views.py
+msgid "A form with this name belongs to another user. Please choose a different name."
+msgstr "Un formulario con este nombre pertenece a otro usuario. Elija otro nombre."
+
+#: multiseek/views.py
+msgid "The search form is invalid or out of date. Please reload the page and try again."
+msgstr "El formulario de búsqueda no es válido o está desactualizado. Recargue la página e inténtelo de nuevo."

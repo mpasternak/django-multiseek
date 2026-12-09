@@ -5,7 +5,7 @@
             <div class="col-2">{{ element }}</div>
             <div class="col-2">
                 <select name="{{ MULTISEEK_ORDERING_PREFIX }}{{ forloop.counter0 }}"
-                        class="multiseek-ordering form-select">
+                        class="multiseek-ordering form-select" data-multiseek-autosubmit>
                     {% comment %}class multiseek-ordering is used by multiseek.js, this has nothing to do with styles, PLEASE don't remove it{% endcomment %}
                     {% for o in ordering %}
                         <option value="{{ forloop.counter0 }}">{{ o.label }}</option>
@@ -16,25 +16,13 @@
                            class="form-check-input"
                            id="{{ MULTISEEK_ORDERING_PREFIX }}{{ forloop.counter0 }}_dir"
                            name="{{ MULTISEEK_ORDERING_PREFIX }}{{ forloop.counter0 }}_dir"
-                           value="1">
+                           value="1" data-multiseek-autosubmit>
                     <label class="form-check-label"
                            for="{{ MULTISEEK_ORDERING_PREFIX }}{{ forloop.counter0 }}_dir">
                         {% trans "descending" %}
                     </label>
                 </div>
-                <script type="text/javascript">
-                    /* Update results window when updating sort type */
-                    $("input[name={{ MULTISEEK_ORDERING_PREFIX }}{{ forloop.counter0 }}_dir]").change(function () {
-                        $("#sendQueryButton").click();
-                    });
-                </script>
 
-                <script type="text/javascript">
-                    /* Update results window when updating sort type */
-                    $("select[name={{ MULTISEEK_ORDERING_PREFIX }}{{ forloop.counter0 }}]").change(function () {
-                        $("#sendQueryButton").click();
-                    });
-                </script>
             </div>
         {% endfor %}
     </div>

@@ -21,9 +21,12 @@ class AuthorAutocomplete(autocomplete.Select2QuerySetView):
 
 
 class AlpineMultiseekFormPage(MultiseekFormPage):
-    """Adds ``form_data_json`` to the template context so Alpine can hydrate
-    its reactive state from the session on page load. Without this the bundled
-    page only exposes ``js_init`` (jQuery code) which Alpine cannot consume.
+    """Adds ``form_data`` and ``alpine_config`` to the template context so
+    Alpine can hydrate its reactive state from the session on page load.
+
+    Both are plain Python objects; the template renders them with
+    ``json_script`` (never ``json.dumps|safe``: a ``</script>`` inside a
+    stored value must not end the data block).
     """
 
     def get_context_data(self):
@@ -33,9 +36,19 @@ class AlpineMultiseekFormPage(MultiseekFormPage):
         if raw:
             try:
                 parsed = json.loads(raw)
-                if isinstance(parsed, dict) and isinstance(parsed.get("form_data"), list):
-                    form_data = parsed["form_data"]
             except (TypeError, ValueError):
-                pass
-        ctx["form_data_json"] = json.dumps(form_data)
+                parsed = None  # broken session data: start with an empty form
+            if isinstance(parsed, dict) and isinstance(parsed.get("form_data"), list):
+                form_data = parsed["form_data"]
+        ctx["form_data"] = form_data
+        ctx["alpine_config"] = {
+            "removeLastFieldMessage": str(ctx["js_remove_message"]),
+            "and_label": ctx["js_and"],
+            "or_label": ctx["js_or"],
+            "initializeEmpty": bool(ctx["initialize_empty_form"]),
+            "orderingPrefix": ctx["MULTISEEK_ORDERING_PREFIX"],
+            "reportTypeKey": ctx["MULTISEEK_REPORT_TYPE"],
+            "savedForms": [{"pk": form.pk, "label": str(form)} for form in ctx["saved_forms"]],
+            "userCanSave": bool(ctx["user_allowed_to_save_forms"]),
+        }
         return ctx

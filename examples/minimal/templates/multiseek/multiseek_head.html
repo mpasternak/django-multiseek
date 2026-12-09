@@ -1,8 +1,4 @@
 {% load static %}
-<script>
-djangoLanguageCode = '{{ LANGUAGE_CODE }}';
-multiseekDateFormat = 'yyyy-mm-dd';
-multiseekDateWeekStart = 1;
-multiseekCSRFToken = '{{ csrf_token }}';
-</script>
+{# Settings for multiseek.js, as JSON data (no inline script). #}
+<script type="application/json" id="multiseek-config">{"languageCode": "{{ LANGUAGE_CODE|default:"en"|escapejs }}", "dateFormat": "yyyy-mm-dd", "dateWeekStart": 1, "csrfToken": "{{ csrf_token|escapejs }}"}</script>
 <script src="{% static "multiseek/js/multiseek.js" %}" type="text/javascript"></script>

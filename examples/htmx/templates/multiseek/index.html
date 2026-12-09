@@ -59,7 +59,9 @@
           hx-target="#multiseek-results"
           hx-swap="innerHTML">{% trans "Send query" %}</button>
 
-  <form method="get" action="{% url 'multiseek:reset' %}" style="display:inline">
+  {% comment %}Reset changes state, so it is a POST with the CSRF token.{% endcomment %}
+  <form method="post" action="{% url 'multiseek:reset' %}" style="display:inline">
+    {% csrf_token %}
     <button type="submit">{% trans "Reset form" %}</button>
   </form>
 </div>

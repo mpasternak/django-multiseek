@@ -5,25 +5,25 @@
         <div class="col-6">
             <div class="btn-group" role="group">
                 <button type="button" class="btn btn-primary"
-                        onclick="submitEvent(this); return false;" id="sendQueryButton">
+                        data-multiseek-action="submit" id="sendQueryButton">
                     {% trans "Send query" %}
                 </button>
 
                 <button type="button" class="btn btn-danger"
-                        onclick="resetForm(this); return false;" id="resetFormButton">
+                        data-multiseek-action="reset" id="resetFormButton">
                     {% trans "Reset form" %}
                 </button>
 
                 {% if user_allowed_to_save_forms %}
                     <button type="button" class="btn btn-warning"
-                            onclick="saveForm(this); return false;" id="saveFormButton">
+                            data-multiseek-action="save" id="saveFormButton">
                         {% trans "Save form" %}
                     </button>
                 {% endif %}
             </div>
         </div>
         <div class="col-6">
-            <select name="load" onchange="loadForm(this);" id="formsSelector"
+            <select name="load" data-multiseek-action="load" id="formsSelector"
                     class="form-select">
                 <option value="">{% trans "choose form to load..." %}</option>
                 {% for form in saved_forms %}

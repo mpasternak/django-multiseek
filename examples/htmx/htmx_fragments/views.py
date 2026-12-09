@@ -42,6 +42,12 @@ from multiseek.views import MULTISEEK_SESSION_KEY, MultiseekResults
 logger = logging.getLogger(__name__)
 
 
+def _bad_request(message):
+    """400 with a fixed message as plain text: never HTML and never echoing
+    request data, so the response cannot be rendered as markup."""
+    return HttpResponseBadRequest(message, content_type="text/plain; charset=utf-8")
+
+
 def _describe_shape(form_data):
     """Compact one-line description of the form_data tree, for error logs."""
 
@@ -166,7 +172,7 @@ def _render_frame(request, registry, form_data, parts, prev_op):
     """Render the frame fragment at ``parts``."""
     node = _walk(form_data, parts)
     if not isinstance(node, list):
-        return HttpResponseBadRequest("Path does not refer to a frame")
+        return _bad_request("Path does not refer to a frame")
     ctx = _tree_context(registry)
     ctx.update(
         {
@@ -230,7 +236,7 @@ def _render_field(request, registry, form_data, parts):
     """Render the field fragment at ``parts``."""
     node = _walk(form_data, parts)
     if not isinstance(node, dict):
-        return HttpResponseBadRequest("Path does not refer to a field")
+        return _bad_request("Path does not refer to a field")
     ctx = _tree_context(registry)
     field_label = node.get("field", "")
     field_def = registry.get_field_by_name(field_label)
@@ -250,7 +256,7 @@ def _render_field(request, registry, form_data, parts):
 def _render_value_widget(request, registry, form_data, parts):
     node = _walk(form_data, parts)
     if not isinstance(node, dict):
-        return HttpResponseBadRequest("Path does not refer to a field")
+        return _bad_request("Path does not refer to a field")
     field_label = node.get("field", "")
     field_def = registry.get_field_by_name(field_label)
     ctx = {
@@ -304,12 +310,12 @@ def add_field(request, elpath):
 
     parts = _parse_path(elpath)
     if parts is None:
-        return HttpResponseBadRequest("Bad path")
+        return _bad_request("Bad path")
 
     data = _load_form(request.session)
     frame = _walk(data["form_data"], parts)
     if not isinstance(frame, list):
-        return HttpResponseBadRequest("Path does not refer to a frame")
+        return _bad_request("Path does not refer to a frame")
 
     registry = _registry()
     # The first element of any frame's child slot has prev_op=None; subsequent
@@ -332,12 +338,12 @@ def add_frame(request, elpath):
 
     parts = _parse_path(elpath)
     if parts is None:
-        return HttpResponseBadRequest("Bad path")
+        return _bad_request("Bad path")
 
     data = _load_form(request.session)
     frame = _walk(data["form_data"], parts)
     if not isinstance(frame, list):
-        return HttpResponseBadRequest("Path does not refer to a frame")
+        return _bad_request("Path does not refer to a frame")
 
     registry = _registry()
     prev_op = None if len(frame) == 1 else AND
@@ -364,9 +370,9 @@ def delete_element(request, elpath):
 
     parts = _parse_path(elpath)
     if parts is None:
-        return HttpResponseBadRequest(f"Invalid path: {elpath!r}")
+        return _bad_request("Invalid path")
     if len(parts) < 2:
-        return HttpResponseBadRequest("Cannot delete the root frame")
+        return _bad_request("Cannot delete the root frame")
 
     data = _load_form(request.session)
     parent, idx = _walk_parent(data["form_data"], parts)
@@ -380,7 +386,7 @@ def delete_element(request, elpath):
             f"frame should re-render on every delete so paths stay fresh."
         )
         logger.warning("htmx delete_element: %s", msg)
-        return HttpResponseBadRequest(msg)
+        return _bad_request("Element not found; please reload the page")
 
     # Don't allow removing the last remaining real element of the root frame —
     # the bundled multiseek UI enforces the same invariant.
@@ -428,21 +434,21 @@ def change_field_type(request, elpath):
 
     parts = _parse_path(elpath)
     if parts is None:
-        return HttpResponseBadRequest("Bad path")
+        return _bad_request("Bad path")
 
     new_field_label = request.POST.get("field", "")
     if not new_field_label:
-        return HttpResponseBadRequest("Missing 'field'")
+        return _bad_request("Missing 'field'")
 
     registry = _registry()
     field_def = registry.get_field_by_name(new_field_label)
     if field_def is None:
-        return HttpResponseBadRequest("Unknown field")
+        return _bad_request("Unknown field")
 
     data = _load_form(request.session)
     node = _walk(data["form_data"], parts)
     if not isinstance(node, dict):
-        return HttpResponseBadRequest("Path does not refer to a field")
+        return _bad_request("Path does not refer to a field")
 
     node["field"] = new_field_label
     node["operator"] = str(field_def.ops[0])
@@ -469,12 +475,12 @@ def set_field_value(request, elpath):
 
     parts = _parse_path(elpath)
     if parts is None:
-        return HttpResponseBadRequest("Bad path")
+        return _bad_request("Bad path")
 
     data = _load_form(request.session)
     node = _walk(data["form_data"], parts)
     if not isinstance(node, dict):
-        return HttpResponseBadRequest("Path does not refer to a field")
+        return _bad_request("Path does not refer to a field")
 
     if "operator" in request.POST:
         node["operator"] = request.POST["operator"]
@@ -519,11 +525,11 @@ def set_field_prev_op(request, elpath):
 
     parts = _parse_path(elpath)
     if parts is None:
-        return HttpResponseBadRequest("Bad path")
+        return _bad_request("Bad path")
 
     prev_op = request.POST.get("prev_op", "")
     if prev_op not in (AND, OR, ANDNOT):
-        return HttpResponseBadRequest("Bad prev_op")
+        return _bad_request("Bad prev_op")
 
     data = _load_form(request.session)
     node = _walk(data["form_data"], parts)
@@ -532,7 +538,7 @@ def set_field_prev_op(request, elpath):
     elif isinstance(node, list) and node:
         node[0] = prev_op
     else:
-        return HttpResponseBadRequest("Bad path")
+        return _bad_request("Bad path")
     _save_form(request.session, data)
     return HttpResponse("")
 
@@ -589,16 +595,16 @@ def autocomplete_suggestions(request, elpath):
         return HttpResponseNotAllowed(["GET"])
     parts = _parse_path(elpath)
     if parts is None:
-        return HttpResponseBadRequest(f"Invalid path: {elpath!r}")
+        return _bad_request("Invalid path")
 
     data = _load_form(request.session)
     node = _walk(data["form_data"], parts)
     if not isinstance(node, dict):
-        return HttpResponseBadRequest("Path does not refer to a field")
+        return _bad_request("Path does not refer to a field")
 
     field_def = _registry().get_field_by_name(node.get("field", ""))
     if field_def is None or field_def.type != "autocomplete":
-        return HttpResponseBadRequest("Field is not an autocomplete type")
+        return _bad_request("Field is not an autocomplete type")
 
     q = (request.GET.get("q") or "").strip()
     model = field_def.model
@@ -630,12 +636,12 @@ def autocomplete_pick(request, elpath):
         return HttpResponseNotAllowed(["POST"])
     parts = _parse_path(elpath)
     if parts is None:
-        return HttpResponseBadRequest(f"Invalid path: {elpath!r}")
+        return _bad_request("Invalid path")
 
     data = _load_form(request.session)
     node = _walk(data["form_data"], parts)
     if not isinstance(node, dict):
-        return HttpResponseBadRequest("Path does not refer to a field")
+        return _bad_request("Path does not refer to a field")
 
     node["value"] = request.POST.get("pk", "")
     node["_label"] = request.POST.get("label", "")

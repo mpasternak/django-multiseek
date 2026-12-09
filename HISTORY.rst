@@ -1,3 +1,64 @@
+0.11.0
+------
+
+**Changes for integrators** (custom templates or JavaScript calling these
+URLs directly):
+
+* State-changing endpoints accept changes **only via POST with a CSRF
+  token**: ``reset/``, ``load_form/<pk>``, ``remove-from-results/<pk>``,
+  ``remove-from-removed-results/<pk>``, ``reenable-removed-ids/``. A ``GET``
+  (or ``HEAD``) no longer changes anything: ``reset/`` and ``load_form/<pk>``
+  redirect to the form page, ``reenable-removed-ids/`` to the results page,
+  the two ``remove-…`` endpoints answer 405. ``save_form/`` is POST only.
+  The bundled ``multiseek.js`` already POSTs: ``resetForm()``,
+  ``loadForm()``, the new ``multiseek.loadFormById(pk)`` and
+  ``multiseek.removeFromResults(id)`` send the token taken from
+  ``window.multiseekCSRFToken``, a ``csrfmiddlewaretoken`` field on the page
+  or the ``csrftoken`` cookie (``multiseek.csrfToken()``). Replace plain
+  links to these URLs with forms (``method="post"`` + ``{% csrf_token %}``)
+  or ``multiseek.postAndGo(url)``.
+* ``reenable-removed-ids/`` redirects to the ``results`` view of the same URL
+  namespace instead of the ``Referer``.
+* The bundled templates contain no inline scripts or ``on…`` handlers, so
+  the page works under a Content-Security-Policy without
+  ``'unsafe-inline'``. ``multiseek_head.html`` passes the settings as JSON
+  (``<script type="application/json" id="multiseek-config">``);
+  ``multiseek_fields.html`` renders the new ``multiseek_form_config``
+  context value with ``json_script`` (``id="multiseek-form-config"``) and
+  ``multiseek.js`` builds the form from it on page load
+  (``multiseek.initForm()``). Buttons and selects use
+  ``data-multiseek-action`` / ``data-multiseek-autosubmit`` attributes.
+  The JavaScript API is unchanged: the globals ``fields``, ``ops``,
+  ``types``, ``value_lists``, ``autocompletes``,
+  ``last_field_remove_message`` and ``removed`` are still set, and globals
+  such as ``djangoLanguageCode`` or ``multiseekCSRFToken`` defined by an
+  older template still take precedence. The ``js_*`` context values and
+  ``MultiseekRegistry.recreate_form()`` remain for templates written before
+  0.11; the new ``recreate_form_steps()`` describes the form as data
+  (replayed by ``multiseek.applyFormSteps()``).
+
+Fixes:
+
+* ``load_form`` loads only forms visible to the user
+  (``SearchForm.objects.get_for_user``: public ones and the user's own);
+  any other private form is a 404.
+* Saving a form under an existing name may overwrite it only for its owner
+  or a superuser (``MultiseekSaveForm.user_can_overwrite``); others get a
+  message to pick another name. Overwriting keeps the original owner. Two
+  requests saving the same new name at once no longer end in a server error.
+* The default report type is the first one *available to the user*, not
+  the first registered one (which may be private).
+* Form JSON posted to ``results/`` (and saved forms loaded with
+  ``load_form``) is validated before it reaches the session
+  (``MultiseekRegistry.validate_form_data``): invalid JSON, an unknown
+  (e.g. removed) field or operator, or a broken structure answers 400 with a
+  plain-text message and leaves the session as it was. A value a field
+  cannot read (e.g. a malformed date) is listed as a form error instead of
+  causing a server error.
+* Examples: the Bootstrap variant renders labels as text, the Alpine
+  variant passes data with ``json_script``, the htmx variant answers errors
+  with fixed plain-text messages; all of them POST reset / load requests.
+
 0.10.5
 ------
 

@@ -23,28 +23,18 @@
         - value_lists: {label: [value, ...]}
         - autocompletes: {label: url}
 
-        js_fields / js_ops / js_types / js_value_lists / js_autocompletes are
-        already JSON strings (Python json.dumps output) — we drop them straight
-        into <script type="application/json"> tags. The Alpine component reads
-        them via JSON.parse on init().
+        All of it is rendered with ``json_script`` (data, not code: safe
+        for any stored text and fine under a CSP without 'unsafe-inline').
+        The Alpine component reads them via JSON.parse on init().
     {% endcomment %}
     {# form_data from session, used by Alpine to hydrate on page reload. #}
-    <script id="ms-form-data" type="application/json">{{ form_data_json|default:"[]"|safe }}</script>
-    <script id="ms-fields" type="application/json">{{ js_fields|safe }}</script>
-    <script id="ms-ops" type="application/json">{{ js_ops|safe }}</script>
-    <script id="ms-types" type="application/json">{{ js_types|safe }}</script>
-    <script id="ms-value-lists" type="application/json">{{ js_value_lists|safe }}</script>
-    <script id="ms-autocompletes" type="application/json">{{ js_autocompletes|safe }}</script>
-    <script id="ms-config" type="application/json">{
-        "removeLastFieldMessage": "{{ js_remove_message|escapejs }}",
-        "and_label": "{{ js_and|escapejs }}",
-        "or_label": "{{ js_or|escapejs }}",
-        "initializeEmpty": {% if initialize_empty_form %}true{% else %}false{% endif %},
-        "orderingPrefix": "{{ MULTISEEK_ORDERING_PREFIX|escapejs }}",
-        "reportTypeKey": "{{ MULTISEEK_REPORT_TYPE|escapejs }}",
-        "savedForms": [{% for form in saved_forms %}{"pk": {{ form.pk }}, "label": "{{ form|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}],
-        "userCanSave": {% if user_allowed_to_save_forms %}true{% else %}false{% endif %}
-    }</script>
+    {{ form_data|json_script:"ms-form-data" }}
+    {{ multiseek_form_config.fields|json_script:"ms-fields" }}
+    {{ multiseek_form_config.ops|json_script:"ms-ops" }}
+    {{ multiseek_form_config.types|json_script:"ms-types" }}
+    {{ multiseek_form_config.valueLists|json_script:"ms-value-lists" }}
+    {{ multiseek_form_config.autocompletes|json_script:"ms-autocompletes" }}
+    {{ alpine_config|json_script:"ms-config" }}
 
     {# Alpine calls init() automatically when an x-data object has it; no x-init="init()" #}
     <div x-data="multiseekForm()" id="multiseek-root">

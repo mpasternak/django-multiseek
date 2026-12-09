@@ -25,10 +25,15 @@ No changes to the multiseek package itself are required.
 | `GET /multiseek/` | GET | — | Renders the form page. Sets `csrftoken` cookie via `{% csrf_token %}`. |
 | `POST /multiseek/results/` | POST | `json={"form_data": [...]}` + `csrfmiddlewaretoken` | Server stores JSON in session, renders results list. |
 | `POST /multiseek/save_form/` | POST (staff) | `json`, `name`, `public`, `overwrite`, `csrfmiddlewaretoken` | Persists a `SearchForm` row. |
-| `GET /multiseek/load_form/<int:pk>` | GET | — | Loads a saved form into session, redirects to `/`. |
-| `GET /multiseek/reset/` | GET | — | Clears session form data. |
-| `GET /multiseek/remove-from-results/<int:pk>` | GET | — | Adds pk to the manually-excluded set. |
-| `GET /multiseek/reenable-removed-ids/` | GET | — | Clears the excluded set. |
+| `POST /multiseek/load_form/<int:pk>` | POST | `csrfmiddlewaretoken` | Loads a saved form visible to the user (public or own; others: 404) into session, redirects to `/`. A `GET` only redirects. Invalid/out-of-date form: 400. |
+| `POST /multiseek/reset/` | POST | `csrfmiddlewaretoken` | Clears session form data. A `GET` only redirects to the form. |
+| `POST /multiseek/remove-from-results/<int:pk>` | POST | `csrfmiddlewaretoken` | Adds pk to the manually-excluded set (`GET`: 405). |
+| `POST /multiseek/remove-from-removed-results/<int:pk>` | POST | `csrfmiddlewaretoken` | Removes pk from the manually-excluded set (`GET`: 405). |
+| `POST /multiseek/reenable-removed-ids/` | POST | `csrfmiddlewaretoken` | Clears the excluded set, redirects to `results/`. A `GET` only redirects. |
+
+`POST /multiseek/results/` validates the JSON before storing it in the session:
+invalid JSON, an unknown field or operator answers `400` (plain text) and the
+session is left unchanged.
 
 The `form_data` JSON shape is `[prev_op, …elements]`. An element is either:
 - a `dict` with keys `field` (registered field label), `operator` (translated operator), `value` (web-shaped value), `prev_op` (`null` for first element in a group, otherwise `"and"|"or"|"andnot"`); or

@@ -681,8 +681,13 @@ class MultiseekRegistry:
         if field.get("prev_op", None) not in [AND, OR, ANDNOT, None]:
             raise UnknownOperation("%r" % field)
 
-        if f.impacts_query(field["value"], field["operator"]):
-            return f.query_for(field["value"], field["operator"])
+        try:
+            if f.impacts_query(field["value"], field["operator"]):
+                return f.query_for(field["value"], field["operator"])
+        except (ValueError, TypeError, OverflowError) as e:
+            # A value the field cannot read (e.g. a malformed date) is a
+            # parse error shown to the user, not a server error.
+            raise ParseError("Invalid value %r for field %r" % (field["value"], field["field"])) from e
 
     def get_query_recursive(self, data, errors):
         """Recursively build a query from a parsed list of elements.
@@ -754,7 +759,9 @@ class MultiseekRegistry:
         report_types = self.get_report_types(request)
 
         if report_types:
-            default_retval = self.report_types[0].id
+            # The first report type *available to this request*; the first
+            # registered one may be hidden from this user.
+            default_retval = report_types[0].id
 
         if data is None or isinstance(data, list) or "report_type" not in data:
             return default_retval
@@ -829,7 +836,71 @@ class MultiseekRegistry:
 
         return self.apply_ordering_to_queryset(retval, data)
 
-    def recreate_form_recursive(self, element, info):
+    def validate_form_data(self, data: Any, max_depth: int = 32) -> dict:
+        """Check decoded form JSON before it is stored (e.g. in the session).
+
+        Returns the form as a dict (pre-0.8 bare lists are wrapped in
+        ``{"form_data": ...}``). Raises :class:`ParseError` for a broken
+        structure, :class:`UnknownField` for a field this registry does not
+        know (any more) and :class:`UnknownOperation` for an operator or
+        join the field does not support.
+
+        Values are not interpreted here (that may need database access);
+        a value a field cannot read is reported as a parse error when the
+        query is built.
+        """
+        if isinstance(data, list):
+            data = {"form_data": data}
+        if not isinstance(data, dict):
+            raise ParseError("form data must be an object, got %s" % type(data).__name__)
+
+        if data.get("form_data") is not None:
+            self._validate_frame(data["form_data"], max_depth)
+
+        ordering = data.get("ordering")
+        if ordering is not None:
+            if not isinstance(ordering, dict):
+                raise ParseError("ordering must be an object")
+            for no, _label in enumerate(self.order_boxes):
+                key, key_dir = get_ordering_key_name(no)
+                if key in ordering:
+                    _as_int(ordering[key])
+
+        if data.get("report_type"):
+            _as_int(data["report_type"])
+
+        return data
+
+    def _validate_frame(self, frame: Any, depth: int) -> None:
+        if depth <= 0:
+            raise ParseError("form is nested too deeply")
+        if not isinstance(frame, list) or not frame:
+            raise ParseError("a frame must be a non-empty list")
+        if frame[0] not in (AND, OR, ANDNOT, None):
+            raise UnknownOperation("frame join %r" % (frame[0],))
+
+        for elem in frame[1:]:
+            if isinstance(elem, list):
+                self._validate_frame(elem, depth - 1)
+                continue
+            if not isinstance(elem, dict):
+                raise ParseError("unexpected element %r" % (elem,))
+            for key in ("field", "operator", "value"):
+                if key not in elem:
+                    raise ParseError("key %s not found in field %r" % (key, elem))
+            if not isinstance(elem["field"], str) or not isinstance(elem["operator"], str):
+                raise ParseError("field and operator must be strings: %r" % (elem,))
+            if elem["value"] is not None and not isinstance(elem["value"], (str, int, float)):
+                raise ParseError("unexpected value %r" % (elem["value"],))
+            f = self.get_field_by_name(elem["field"])
+            if f is None:
+                raise UnknownField("Field type %r not found!" % (elem["field"],))
+            if elem["operator"] not in [str(x) for x in f.ops]:
+                raise UnknownOperation("Operation %r not valid for field %r" % (elem["operator"], elem["field"]))
+            if elem.get("prev_op") not in (AND, OR, ANDNOT, None):
+                raise UnknownOperation("prev_op = %r" % (elem.get("prev_op"),))
+
+    def _recreate_frame_steps(self, element, info):
         result = []
         info.frame += 1
 
@@ -837,52 +908,62 @@ class MultiseekRegistry:
 
         for elem in element[1:]:
             if isinstance(elem, list):
-                result.append("$('#frame-%s').multiseekFrame('addFrame', %s)" % (current_frame, js_string(elem[0])))
-                result.extend(self.recreate_form_recursive(elem, info))
+                if not elem:
+                    raise ParseError("empty frame")
+                result.append({"op": "addFrame", "frame": current_frame, "prevOp": elem[0]})
+                result.extend(self._recreate_frame_steps(elem, info))
 
             else:
+                if not isinstance(elem, dict):
+                    raise ParseError("unexpected element %r" % (elem,))
                 if elem.get("prev_op", None) not in [AND, OR, ANDNOT, None]:
                     raise ParseError("prev_op = %r" % elem.get("prev_op", None))
+                for key in ("field", "operator", "value"):
+                    if key not in elem:
+                        raise ParseError("key %s not found in field %r" % (key, elem))
 
-                prev_op = elem.get("prev_op", None)
-                if prev_op is None or prev_op == "None":
-                    prev_op = "null"
-                else:
-                    prev_op = js_string(prev_op)
-                s = "$('#frame-%i').multiseekFrame('addField', %s, %s, %s, %s)"
-                value = self.get_field_by_name(elem["field"]).value_to_web(elem["value"])
+                field = self.get_field_by_name(elem["field"])
+                if field is None:
+                    raise UnknownField("Field type %r not found!" % (elem["field"],))
 
                 result.append(
-                    s
-                    % (
-                        current_frame,
-                        js_string(elem["field"]),
-                        js_string(elem["operator"]),
-                        js_string(value),
-                        prev_op,
-                    )
+                    {
+                        "op": "addField",
+                        "frame": current_frame,
+                        "field": str(elem["field"]),
+                        "operator": str(elem["operator"]),
+                        "value": str(field.value_to_web(elem["value"])),
+                        "prevOp": elem.get("prev_op", None),
+                    }
                 )
                 info.field += 1
 
         return result
 
-    def recreate_form(self, data):
-        """Recreate a JavaScript code to create a given form, basing
-        on a list.
+    def recreate_form_steps(self, data: dict) -> list[dict]:
+        """Describe, as JSON-serialisable steps, how to rebuild a given form
+        in the browser.
 
-        :returns: Javascript code to embed on the multiseek form page, which
-        will recreate form
-        :rtype: safestr
+        ``multiseek.js`` replays the steps (``multiseek.applyFormSteps``);
+        the page embeds them as data (``json_script``), so no generated code
+        runs inline. Each step is a dict with an ``op`` key:
+
+        * ``{"op": "addFrame", "frame": n, "prevOp": ...}``
+        * ``{"op": "addField", "frame": n, "field": ..., "operator": ...,
+          "value": ..., "prevOp": ...}``
+        * ``{"op": "select", "name": ..., "index": n}`` -- select the n-th
+          option of the ``<select>`` with that name,
+        * ``{"op": "check", "name": ...}`` -- check the checkbox with that name.
         """
-
         info = _FrameInfo()
         result = []
         if not isinstance(data, dict):
             raise ParseError
 
-        if "form_data" in data:
-            result = self.recreate_form_recursive(data["form_data"], info)
-        foundation = []
+        if "form_data" in data and data["form_data"] is not None:
+            if not isinstance(data["form_data"], list):
+                raise ParseError("form_data must be a list")
+            result = self._recreate_frame_steps(data["form_data"], info)
 
         ordering = data.get("ordering")
         if ordering is None:
@@ -890,38 +971,73 @@ class MultiseekRegistry:
                 ordering = self.default_ordering
 
         if ordering:
+            if not isinstance(ordering, dict):
+                raise ParseError("ordering must be an object")
             for no, elem in enumerate(self.order_boxes):
                 key = "%s%s" % (MULTISEEK_ORDERING_PREFIX, no)
                 if key in ordering:
-                    result.append(
-                        '\t\t$("select[name=%s] option").eq(%i).prop("selected", true)' % (key, _as_int(ordering[key]))
-                    )
-                    # foundation.append(
-                    #     '\t\t\t'
-                    #     'Foundation.libs.forms.refresh_custom_select($("select[name=%s]"), true)' % key
-                    # )
+                    result.append({"op": "select", "name": key, "index": _as_int(ordering[key])})
                 key = key + "_dir"
                 if key in ordering:
                     if ordering[key] == "1":
-                        result.append('\t\t$("input[name=%s]").attr("checked", true)' % key)
-                        foundation.append('\t\t\t$("input[name=%s]").next().toggleClass("checked", true)' % key)
+                        result.append({"op": "check", "name": key})
 
         if "report_type" in data:
             if data["report_type"]:
-                result.append(
-                    "\t\t"
-                    '$("select[name=%s] option").eq(%s).prop("selected", true)'
-                    % (MULTISEEK_REPORT_TYPE, _as_int(data["report_type"]))
-                )
-                # foundation.append(
-                #     '\t\t\t'
-                #     'Foundation.libs.forms.refresh_custom_select($("select[name=%s]"), true)' % MULTISEEK_REPORT_TYPE
-                # )
+                result.append({"op": "select", "name": MULTISEEK_REPORT_TYPE, "index": _as_int(data["report_type"])})
 
-        ret = ";\n".join(result) + ";\n"
-        if foundation:
-            ret += "\t\tif (window.Foundation) {\n" + ";\n".join(foundation) + "\n\t\t}\n"
-        return ret
+        return result
+
+    def recreate_form(self, data):
+        """Recreate a JavaScript code to create a given form, basing
+        on a list.
+
+        Kept for backwards compatibility: the bundled templates no longer
+        embed this code (a Content-Security-Policy without ``'unsafe-inline'``
+        would block it); they pass :meth:`recreate_form_steps` as JSON to
+        ``multiseek.js`` instead.
+
+        :returns: Javascript code to embed on the multiseek form page, which
+        will recreate form
+        :rtype: safestr
+        """
+        return form_steps_to_js(self.recreate_form_steps(data))
+
+
+def form_steps_to_js(steps: list[dict]) -> str:
+    """JavaScript source replaying :meth:`MultiseekRegistry.recreate_form_steps`
+    (the pre-0.11 inline-script format)."""
+    result = []
+    foundation = []
+    for step in steps:
+        op = step["op"]
+        if op == "addFrame":
+            result.append("$('#frame-%s').multiseekFrame('addFrame', %s)" % (step["frame"], js_string(step["prevOp"])))
+        elif op == "addField":
+            prev_op = step["prevOp"]
+            prev_op = "null" if prev_op is None else js_string(prev_op)
+            result.append(
+                "$('#frame-%i').multiseekFrame('addField', %s, %s, %s, %s)"
+                % (
+                    step["frame"],
+                    js_string(step["field"]),
+                    js_string(step["operator"]),
+                    js_string(step["value"]),
+                    prev_op,
+                )
+            )
+        elif op == "select":
+            result.append(
+                '\t\t$("select[name=%s] option").eq(%i).prop("selected", true)' % (step["name"], step["index"])
+            )
+        elif op == "check":
+            result.append('\t\t$("input[name=%s]").attr("checked", true)' % step["name"])
+            foundation.append('\t\t\t$("input[name=%s]").next().toggleClass("checked", true)' % step["name"])
+
+    ret = ";\n".join(result) + ";\n"
+    if foundation:
+        ret += "\t\tif (window.Foundation) {\n" + ";\n".join(foundation) + "\n\t\t}\n"
+    return ret
 
 
 def create_registry(model: type[Model] | None, *args: QueryObject, **kw: Any) -> MultiseekRegistry:

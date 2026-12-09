@@ -10,6 +10,7 @@ from test_app import multiseek_registry
 from test_app.models import Author
 
 from multiseek.logic import (
+    CONTAINS,
     EQUAL,
     EQUALITY_OPS_ALL,
     AutocompleteQueryObject,
@@ -114,13 +115,19 @@ class TestViews(RegistryMixin, TestCase):
         )
 
     def test_reset_form(self):
-        self.request.session[MULTISEEK_SESSION_KEY] = "123"
-        reset_form(self.request)
+        request = setup_anonymous_session(RequestFactory().post("/"))
+        request.session[MULTISEEK_SESSION_KEY] = "123"
+        reset_form(request)
 
-        self.assertEqual(self.request.session, {})
+        self.assertEqual(request.session, {})
 
         # No error on subsequent calls
+        reset_form(request)
+
+    def test_reset_form_get_changes_nothing(self):
+        self.request.session[MULTISEEK_SESSION_KEY] = "123"
         reset_form(self.request)
+        self.assertEqual(self.request.session, {MULTISEEK_SESSION_KEY: "123"})
 
     def test_get_registry(self):
         self.assertEqual(get_registry({}), {})
@@ -151,7 +158,8 @@ class TestMultiseekSaveForm(RegistryMixin, TestCase):
         res = self.msp.post(self.request)
         self.assertEqual(res.status_code, 403)
 
-        self.assertEqual(self.msp.post, self.msp.get)
+        # Saving changes state: POST only.
+        self.assertNotIn("get", MultiseekSaveForm.http_method_names)
 
     def test_get_context_data(self):
         self.request.POST = {}
@@ -168,15 +176,20 @@ class TestMultiseekSaveForm(RegistryMixin, TestCase):
         self.request.POST["json"] = (
             '{"form_data": [{"field": "foo", "operation": "' + str(EQUAL) + '", "value": "foo"}]}'
         )
+        self.assertEqual(self.msp.get_context_data(), dict(result=str(ERR_LOADING_DATA)))
+
+        self.request.POST["json"] = (
+            '{"form_data": [null, {"field": "foo", "operator": "' + str(CONTAINS) + '", "value": "foo"}]}'
+        )
         self.request.POST["name"] = ""
         self.assertEqual(self.msp.get_context_data(), dict(result=str(ERR_FORM_NAME)))
 
-        baker.make(SearchForm, name="foo")
+        self.request.user = baker.make(User)
+        baker.make(SearchForm, name="foo", owner=self.request.user)
         self.request.POST["name"] = "foo"
         self.assertEqual(self.msp.get_context_data(), dict(result=OVERWRITE_PROMPT))
 
         self.request.POST["overwrite"] = "true"
-        self.request.user = baker.make(User)
         self.assertEqual(self.msp.get_context_data()["result"], "saved")  # dict(result=SAVED, pk=1))
 
         self.assertEqual(SearchForm.objects.all().count(), 1)
@@ -191,9 +204,9 @@ class TestMultiseekLoadForm(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("test", "test@foo.pl", "test")
 
-        self.anon_req = setup_anonymous_session(RequestFactory().get("/"))
+        self.anon_req = setup_anonymous_session(RequestFactory().post("/"))
 
-        self.normal_req = RequestFactory().get("/")
+        self.normal_req = RequestFactory().post("/")
         self.normal_req.user = self.user
         self.normal_req.session = Session()
 
@@ -202,18 +215,25 @@ class TestMultiseekLoadForm(TestCase):
         self.assertEqual(res.status_code, 404)
 
     def test_load_form_existent_public_ok(self):
-        sf = SearchForm.objects.create(name="foo", owner=self.user, public=True, data="some data")
+        sf = SearchForm.objects.create(name="foo", owner=self.user, public=True, data='{"form_data": [null]}')
         res = load_form(self.anon_req, sf.pk)
         self.assertEqual(res.status_code, 302)
         self.assertEqual(self.anon_req.session[MULTISEEK_SESSION_KEY], sf.data)
 
     def test_load_form_forbidden(self):
-        sf = SearchForm.objects.create(name="foo", owner=self.user, public=False, data="some data")
+        # Private forms of other users are not visible at all: 404, not 403.
+        sf = SearchForm.objects.create(name="foo", owner=self.user, public=False, data='{"form_data": [null]}')
         res = load_form(self.anon_req, sf.pk)
-        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.status_code, 404)
+
+    def test_load_form_invalid_data(self):
+        sf = SearchForm.objects.create(name="foo", owner=self.user, public=True, data="some data")
+        res = load_form(self.anon_req, sf.pk)
+        self.assertEqual(res.status_code, 400)
+        self.assertNotIn(MULTISEEK_SESSION_KEY, self.anon_req.session)
 
     def test_load_form_non_public_logged_in_user(self):
-        sf = SearchForm.objects.create(name="foo", owner=self.user, public=False, data="some data")
+        sf = SearchForm.objects.create(name="foo", owner=self.user, public=False, data='{"form_data": [null]}')
         res = load_form(self.normal_req, sf.pk)
         self.assertEqual(res.status_code, 302)
 
@@ -292,7 +312,7 @@ class TestMultiseekResults(RegistryMixin, TestCase):
         session[MULTISEEK_SESSION_KEY_REMOVED] = list(range(2048))
         session.save()
         # Adding one more must be rejected with 400, not 403.
-        resp = client.get("/multiseek/remove-from-results/9999")
+        resp = client.post("/multiseek/remove-from-results/9999")
         self.assertEqual(resp.status_code, 400)
 
     def test_describe_multiseek_data_escapes_xss_in_operator(self):
