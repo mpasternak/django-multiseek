@@ -1,3 +1,12 @@
+Unreleased
+----------
+
+* Autocomplete labels (in the suggestion list and in a restored form), value
+  lists, field names, operators and saved form names are inserted as text,
+  not HTML. The autocomplete widget no longer sets ``data-html``.
+* The field, operator and value list data embedded in the form page escape
+  ``<``, ``>`` and ``&``.
+
 0.10.4
 ------
 

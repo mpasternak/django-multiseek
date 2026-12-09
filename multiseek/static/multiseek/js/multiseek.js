@@ -199,7 +199,7 @@ $.widget("multiseek.multiseekAutocompleteValue", $.multiseek.multiseekBaseValue,
                         .attr("data-autocomplete-light-url", this.options.url)
                         .attr("data-autocomplete-light-function", "select2")
                         .attr("data-autocomplete-light-language", djangoLanguageCode)
-                        .attr("data-html", "")
+                        /* No "data-html": select2 must render labels as text. */
                         .attr("data-placeholder", gettext("Click and begin typing to look up..."))
                 ])
         );
@@ -226,7 +226,7 @@ $.widget("multiseek.multiseekValueListValue", $.multiseek.multiseekBaseValue, {
             .attr("id", "value");
 
         value_lists[this.options.fieldName].forEach(function (v) {
-            element.append($('<option/>').val(v).html(v));
+            element.append($('<option/>').val(v).text(v));
         });
         this.element.append(element);
     },
@@ -354,7 +354,7 @@ $.widget("multiseek.multiseekField", $.multiseek.multiseekBase, {
         select.children().remove();
         // TODO: namespace? for vars like fields.
         fields.forEach(function (value) {
-            select.append($('<option/>').val(value).html(value));
+            select.append($('<option/>').val(value).text(value));
         });
         this.typeSelect().change();
     },
@@ -379,7 +379,7 @@ $.widget("multiseek.multiseekField", $.multiseek.multiseekBase, {
             return;
 
         ops[this.getFieldName()].forEach(function (value) {
-            ops_select.append($('<option/>').val(value).html(value));
+            ops_select.append($('<option/>').val(value).text(value));
         });
         ops_select.change();
     },
@@ -811,7 +811,7 @@ function resetForm(button) {
 function updateFormSelector(pk, value) {
     if ($("#formsSelector option[value=" + pk + "]").length == 0)
         $("#formsSelector").append(
-            $("<option/>").val(pk).html(value)
+            $("<option/>").val(pk).text(value)
         );
     $("#formsSelector").show();
 }

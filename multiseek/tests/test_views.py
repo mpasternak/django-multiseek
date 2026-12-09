@@ -71,6 +71,20 @@ class TestViews(RegistryMixin, TestCase):
         mfp.request = self.request
         mfp.get_context_data()
 
+    def test_value_lists_cannot_close_script_element(self):
+        self.registry.fields[2].values = ["</script><b>x</b>", "a & b"]
+        mfp = MultiseekFormPage(registry=self.registry)
+        mfp.request = self.request
+
+        ret = mfp.get_context_data()
+
+        self.assertNotIn("<", ret["js_value_lists"])
+        self.assertNotIn(">", ret["js_value_lists"])
+        self.assertEqual(
+            json.loads(ret["js_value_lists"]),
+            {"baz": ["</script><b>x</b>", "a & b"]},
+        )
+
     def test_multiseek(self):
         self.request.session[MULTISEEK_SESSION_KEY] = json.dumps(
             {
@@ -424,3 +438,18 @@ class TestPublicAPI(TestCase):
             RangeQueryObject,
             ValueListQueryObject,
         )
+
+
+def test_multiseek_js_renders_labels_as_text():
+    """Labels come from the database, so they must never be parsed as HTML."""
+    import os
+
+    import multiseek
+
+    path = os.path.join(os.path.dirname(multiseek.__file__), "static", "multiseek", "js", "multiseek.js")
+    with open(path, encoding="utf-8") as f:
+        source = f.read()
+
+    assert '.attr("data-html"' not in source
+    assert ".html(v)" not in source
+    assert ".html(value)" not in source

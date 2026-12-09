@@ -19,6 +19,7 @@ from .logic import (
     MULTISEEK_ORDERING_PREFIX,
     OR,
     VALUE_LIST,
+    _JS_LITERAL_ESCAPES,
     ParseError,
     UnknownField,
     UnknownOperation,
@@ -35,6 +36,15 @@ ERR_NO_FORM_DATA = _("No form data provided")
 
 MULTISEEK_SESSION_KEY = "multiseek_json"
 MULTISEEK_SESSION_KEY_REMOVED = "multiseek_json_removed"
+
+
+def js_json(value):
+    """Return ``value`` as JSON, safe to embed in an inline ``<script>``.
+
+    Labels and value lists come from the database; a ``</script>`` inside
+    one of them must not end the script element.
+    """
+    return json.dumps(value).translate(_JS_LITERAL_ESCAPES)
 
 
 def reverse_or_just_url(s):
@@ -66,11 +76,11 @@ class MultiseekFormPage(MultiseekPageMixin, TemplateView):
 
         fields = registry.get_fields(self.request)
 
-        js_fields = json.dumps([str(x.label) for x in fields])
-        js_ops = json.dumps(dict([(str(f.label), [str(x) for x in f.ops]) for f in fields]))
-        js_types = json.dumps(dict([(str(f.label), f.type) for f in fields]))
+        js_fields = js_json([str(x.label) for x in fields])
+        js_ops = js_json(dict([(str(f.label), [str(x) for x in f.ops]) for f in fields]))
+        js_types = js_json(dict([(str(f.label), f.type) for f in fields]))
 
-        js_autocompletes = json.dumps(
+        js_autocompletes = js_json(
             dict(
                 [
                     (str(field.label), reverse_or_just_url(field.get_url()))
@@ -84,7 +94,7 @@ class MultiseekFormPage(MultiseekPageMixin, TemplateView):
                 return values()
             return values
 
-        js_value_lists = json.dumps(
+        js_value_lists = js_json(
             dict(
                 [
                     (str(field.label), [str(x) for x in get_values(field.values)])
